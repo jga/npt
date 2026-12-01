@@ -10,13 +10,13 @@ _skip_if_exists:
   - .claude/architecture_map.md
   - .claude/docs/environment.md
   - .claude/docs/known_gaps.md
-  - .claude/docs/plan_settings.md
+  - .claude/docs/bqrs_plan_settings.md
   - journal/CHANGELOG.md
 
 _exclude:
-  - "{% if not use_bqrs_plans %}.claude/bqrs.md{% endif %}"
-  - "{% if not use_bqrs_plans %}.claude/plan_numbering.md{% endif %}"
-  - "{% if not use_bqrs_plans %}.claude/docs/plan_settings.md{% endif %}"
+  - "{% if not (use_bqrs_plans | default(true)) %}.claude/bqrs.md{% endif %}"
+  - "{% if not (use_bqrs_plans | default(true)) %}.claude/bqrs_plan_numbering.md{% endif %}"
+  - "{% if not (use_bqrs_plans | default(true)) %}.claude/docs/bqrs_plan_settings.md{% endif %}"
 
 _message_after_copy: |
   Next steps:
@@ -51,7 +51,7 @@ source_dir:
 
 use_bqrs_plans:
   type: bool
-  help: Include the BQRS plan files (turn off for a small script or playbook repo). Applies at the first copy only
+  help: Include the BQRS plan files (turn off for a small script or playbook repo). In copier update, changing it adds or deletes the three files
   default: true
 
 use_speckit:

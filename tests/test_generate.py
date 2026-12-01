@@ -37,8 +37,8 @@ REQUIRED = [
     ".claude/architecture_map.md",
     ".claude/docs/environment.md",
     ".claude/docs/known_gaps.md",
-    ".claude/docs/plan_settings.md",
-    ".claude/plan_numbering.md",
+    ".claude/docs/bqrs_plan_settings.md",
+    ".claude/bqrs_plan_numbering.md",
     "journal/CHANGELOG.md",
     "journal/misc/.gitkeep",
 ]
@@ -111,7 +111,7 @@ def tree_checksums(root: Path) -> dict:
 # --- checks (each is reused by its negative control) -----------------------------------------
 
 
-BQRS_PLAN_FILES = [".claude/bqrs.md", ".claude/plan_numbering.md", ".claude/docs/plan_settings.md"]
+BQRS_PLAN_FILES = [".claude/bqrs.md", ".claude/bqrs_plan_numbering.md", ".claude/docs/bqrs_plan_settings.md"]
 
 
 def assert_layout(project: Path, use_bqrs_plans=True):
@@ -774,10 +774,10 @@ def test_n11_readme_names_the_script_and_the_command():
     assert SCRIPT.is_file() and os.access(SCRIPT, os.X_OK)
 
 
-# --- plan 0004: plan numbering files, tests P1 to P3 ------------------------------------------
+# --- plan 0004: BQRS plan numbering files, tests P1 to P3 ------------------------------------------
 
-SETTINGS_PATH = ".claude/docs/plan_settings.md"
-NUMBERING_PATH = ".claude/plan_numbering.md"
+SETTINGS_PATH = ".claude/docs/bqrs_plan_settings.md"
+NUMBERING_PATH = ".claude/bqrs_plan_numbering.md"
 SETTINGS_SECTIONS = [
     "When these settings apply",
     "Location",
@@ -787,13 +787,13 @@ SETTINGS_SECTIONS = [
 ]
 
 
-def assert_plan_files(project: Path):
+def assert_bqrs_plan_files(project: Path):
     for rel in (SETTINGS_PATH, NUMBERING_PATH):
         assert (project / rel).is_file(), f"missing {rel}"
     settings = (project / SETTINGS_PATH).read_text()
     headings = re.findall(r"^## (.+)$", settings, re.M)
     assert headings == SETTINGS_SECTIONS, headings
-    assert "Plans live in `journal/`." in settings
+    assert "BQRS plans live in `journal/`." in settings
     digits = settings.split("## Digits", 1)[1].split("## ", 1)[0]
     assert re.search(r"^3\. ", digits, re.M), "the default width is 3"
     bqrs = (project / ".claude/bqrs.md").read_text()
@@ -807,8 +807,8 @@ def assert_plan_files(project: Path):
 # P1: the files exist, with their sections and defaults --------------------------------------
 
 
-def test_p1_plan_files(tmp_path):
-    assert_plan_files(generate(REPO, tmp_path / "p"))
+def test_p1_bqrs_plan_files(tmp_path):
+    assert_bqrs_plan_files(generate(REPO, tmp_path / "p"))
 
 
 @pytest.mark.parametrize("missing", [SETTINGS_PATH, NUMBERING_PATH])
@@ -817,7 +817,7 @@ def test_p1_negative_control_a_missing_file_is_caught(tmp_path, missing):
     (tpl / "template" / missing).unlink()
     project = generate(tpl, tmp_path / "p")
     with pytest.raises(AssertionError):
-        assert_plan_files(project)
+        assert_bqrs_plan_files(project)
 
 
 # P2: a repo's edit to the settings file survives copier update ------------------------------
@@ -884,7 +884,7 @@ def test_p2_negative_control_without_the_skip_entry_the_check_fails(tmp_path):
 
 def run_p3(tmp_path: Path, add_in_new_version=True):
     tpl = scratch_template(tmp_path, "gittpl")
-    # an older template: no plan files, no skip entry
+    # an older template: no BQRS plan files, no skip entry
     for rel in (SETTINGS_PATH, NUMBERING_PATH):
         (tpl / "template" / rel).unlink()
     config = tpl / "copier.yml"
@@ -1146,7 +1146,7 @@ def test_o1_negative_control_a_file_missing_from_exclude_is_caught(tmp_path, nam
         assert_bqrs_free_project(project)
 
 
-def test_o2_default_and_explicit_true_give_the_plan_files(tmp_path):
+def test_o2_default_and_explicit_true_give_the_bqrs_plan_files(tmp_path):
     for label, overrides in {"default": {}, "true": {"use_bqrs_plans": "true"}}.items():
         project = generate(REPO, tmp_path / label, **overrides)
         assert_layout(project)
@@ -1211,16 +1211,28 @@ def update_with(project: Path, ref: str, **data):
     run(args, cwd=project)
 
 
-def test_o4_the_answer_changes_the_first_copy_only(tmp_path):
+def test_o4_changing_the_answer_at_update_adds_or_deletes_the_files(tmp_path):
     tpl = template_before_the_question(tmp_path)
     tag_v011(tpl)
-    # true -> false on update: the files stay, CLAUDE.md is untouched.
-    keep = _generated_repo(tpl, tmp_path / "keep")
-    claude_before = (keep / "CLAUDE.md").read_bytes()
-    update_with(keep, "v0.1.1", use_bqrs_plans="false")
-    assert_layout(keep)
-    assert (keep / "CLAUDE.md").read_bytes() == claude_before
-    # false -> true on update: the files appear, CLAUDE.md still does not name them.
+    (tpl / "template/.claude/docs/known_gaps.md").write_text("changed so the commit is not empty\n")
+    git(tpl, "commit", "-q", "-am", "v0.1.2")
+    git(tpl, "tag", "v0.1.2")
+    # true -> false, answer not yet recorded (a project from before the question): the files go.
+    old = _generated_repo(tpl, tmp_path / "old")
+    claude_before = (old / "CLAUDE.md").read_bytes()
+    update_with(old, "v0.1.1", use_bqrs_plans="false")
+    assert_layout(old, use_bqrs_plans=False)
+    assert (old / "CLAUDE.md").read_bytes() == claude_before
+    # true -> false, answer recorded: the files go, and so does an edit to the settings file.
+    recorded = generate(tpl, tmp_path / "recorded", vcs_ref="v0.1.1")
+    git(recorded, "init", "-q", "-b", "main")
+    settings = recorded / SETTINGS_PATH
+    settings.write_text(settings.read_text() + "\nProject setting.\n")
+    git(recorded, "add", "-A")
+    git(recorded, "commit", "-q", "-m", "project")
+    update_with(recorded, "v0.1.2", use_bqrs_plans="false")
+    assert_layout(recorded, use_bqrs_plans=False)
+    # false -> true: the files appear, CLAUDE.md still does not name them.
     plain = generate(tpl, tmp_path / "plain", vcs_ref="v0.1.1", use_bqrs_plans="false")
     git(plain, "init", "-q", "-b", "main")
     git(plain, "add", "-A")
@@ -1484,3 +1496,157 @@ def test_m3_an_older_project_updates_with_only_its_answers_file_changed(tmp_path
 def test_m3_negative_control_a_template_change_shows_in_the_status(tmp_path):
     project, _ = speckit_update(tmp_path, also_change_bqrs=True)
     assert git(project, "status", "--porcelain").stdout.splitlines() != [" M .copier-answers.yml"]
+
+
+# --- plan 0012: "plan" means "BQRS plan" in the BQRS files, tests R1 to R4 ---------------------
+
+GENERIC_PLAN_PHRASES = [
+    "other plan tool",
+    "plans come from another tool",
+    "writes the plans",
+    "writes its plans with another tool",
+    "plan or spec",
+    "Plan before building",
+    "the plan document",
+]
+VOCABULARY_FILES = [
+    "CLAUDE.md",
+    "README.md",
+    ".claude/conventions.md",
+    ".claude/docs/known_gaps.md",
+    ".claude/bqrs.md",
+    ".claude/bqrs_plan_numbering.md",
+    ".claude/docs/bqrs_plan_settings.md",
+]
+
+
+def bare_plan_words(project: Path) -> list:
+    """Uses of "plan" that neither follow "BQRS" nor sit in a phrase about plans in general."""
+    hits = []
+    for rel in VOCABULARY_FILES:
+        path = project / rel
+        if not path.exists():
+            continue
+        flat = " ".join(path.read_text().split())
+        allowed = [m.span() for p in GENERIC_PLAN_PHRASES for m in re.finditer(re.escape(p), flat, re.IGNORECASE)]
+        for m in re.finditer(r"\bplans?\b", flat, re.IGNORECASE):
+            if flat[: m.start()].endswith("BQRS "):
+                continue
+            if any(a <= m.start() and m.end() <= b for a, b in allowed):
+                continue
+            hits.append(f"{rel}: ...{flat[max(0, m.start() - 30):m.end() + 20]}...")
+    return hits
+
+
+@pytest.mark.parametrize("use_bqrs_plans", ["true", "false"])
+def test_r1_plan_means_bqrs_plan_in_the_generated_files(tmp_path, use_bqrs_plans):
+    assert bare_plan_words(generate(REPO, tmp_path / "p", use_bqrs_plans=use_bqrs_plans)) == []
+
+
+def test_r1_negative_control_a_bare_plans_is_caught(tmp_path):
+    tpl = scratch_template(tmp_path)
+    settings = tpl / "template" / SETTINGS_PATH
+    settings.write_text(settings.read_text().replace("BQRS plans live in", "Plans live in"))
+    assert bare_plan_words(generate(tpl, tmp_path / "p")) != []
+
+
+RENAMES = [
+    (".claude/plan_numbering.md", ".claude/bqrs_plan_numbering.md"),
+    (".claude/docs/plan_settings.md", ".claude/docs/bqrs_plan_settings.md"),
+]
+
+
+def swap_names(tpl: Path, to_old: bool):
+    """Move the two renamed files and rewrite the paths that name them."""
+    for old, new in RENAMES:
+        src, dst = (new, old) if to_old else (old, new)
+        (tpl / "template" / src).rename(tpl / "template" / dst)
+    for path in [tpl / "copier.yml", *(tpl / "template").rglob("*")]:
+        if not path.is_file():
+            continue
+        text = path.read_text()
+        for old, new in RENAMES:
+            text = text.replace(new, old) if to_old else text.replace(old, new)
+        path.write_text(text)
+
+
+def renamed_files_update(tmp_path: Path, migrate: bool):
+    """A project made with the old file names, updated to the current template."""
+    tpl = scratch_template(tmp_path, "gittpl")
+    swap_names(tpl, to_old=True)
+    git(tpl, "init", "-q", "-b", "main")
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-q", "-m", "v0.1.0")
+    git(tpl, "tag", "v0.1.0")
+    swap_names(tpl, to_old=False)
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-q", "-m", "v0.1.1")
+    git(tpl, "tag", "v0.1.1")
+    project = _generated_repo(tpl, tmp_path / "proj")
+    settings = project / ".claude/docs/plan_settings.md"
+    settings.write_text(settings.read_text() + "\nProject setting: four digits.\n")
+    git(project, "commit", "-q", "-am", "project settings")
+    if migrate:
+        git(project, "mv", ".claude/docs/plan_settings.md", ".claude/docs/bqrs_plan_settings.md")
+        claude = project / "CLAUDE.md"
+        text = claude.read_text()
+        for old, new in RENAMES:
+            text = text.replace(old, new)
+        claude.write_text(text)
+        git(project, "commit", "-q", "-am", "Rename the BQRS plan settings file")
+    _update(project, "v0.1.1")
+    return project
+
+
+def assert_settings_survive_rename(project: Path):
+    settings = project / ".claude/docs/bqrs_plan_settings.md"
+    assert "Project setting: four digits." in settings.read_text()
+    assert not [p for p in project.rglob("*.md") if "<<<<<<<" in p.read_text()]
+    assert_paths_resolve(project)
+
+
+def test_r2_a_project_that_renames_its_settings_file_first_keeps_its_settings(tmp_path):
+    assert_settings_survive_rename(renamed_files_update(tmp_path, migrate=True))
+
+
+def test_r2_negative_control_without_the_rename_the_settings_are_lost(tmp_path):
+    project = renamed_files_update(tmp_path, migrate=False)
+    with pytest.raises(AssertionError):
+        assert_settings_survive_rename(project)
+
+
+MIGRATION_COMMAND = "git mv .claude/docs/plan_settings.md .claude/docs/bqrs_plan_settings.md"
+
+
+def assert_migration_is_documented(readme: str, changelog: str):
+    assert MIGRATION_COMMAND in readme, "README does not give the rename command"
+    assert MIGRATION_COMMAND in changelog.strip().splitlines()[-1], "last CHANGELOG line does not give it"
+
+
+def test_r3_the_rename_command_is_in_the_readme_and_the_changelog():
+    assert_migration_is_documented((REPO / "README.md").read_text(), (REPO / "CHANGELOG.md").read_text())
+
+
+def test_r3_negative_control_a_missing_command_is_caught():
+    with pytest.raises(AssertionError):
+        assert_migration_is_documented("no command here", "- a line")
+
+
+def test_r4_an_update_from_before_the_question_merges_a_changed_bqrs_file_cleanly(tmp_path):
+    tpl = template_before_the_question(tmp_path)
+    tag_v011(tpl, also_change_bqrs=True)
+    project = _generated_repo(tpl, tmp_path / "proj")
+    _update(project, "v0.1.1")
+    text = (project / ".claude/bqrs.md").read_text()
+    assert "<<<<<<<" not in text
+    assert text.endswith("A later template change.\n")
+
+
+def test_r4_negative_control_an_exclude_without_a_default_conflicts(tmp_path):
+    tpl = template_before_the_question(tmp_path)
+    config = tpl / "copier.yml"
+    config.write_text(config.read_text().replace("(use_bqrs_plans | default(true))", "use_bqrs_plans"))
+    tag_v011(tpl, also_change_bqrs=True)
+    project = _generated_repo(tpl, tmp_path / "proj")
+    _update(project, "v0.1.1")
+    assert "<<<<<<<" in (project / ".claude/bqrs.md").read_text()

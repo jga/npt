@@ -465,3 +465,24 @@ repo that plans with another tool reads the same lines. Plan 0010 already review
 - Suite after this plan: 96 passed (87 plus 9), on a git-free copy (see the notes of plan 0007).
 - The README sentence about the questions now reads "...the source directory, and whether to include
   the BQRS plan files (`use_bqrs_plans`)". Plan 0009 and plan 0011 extended it.
+
+## Corrections (2026-12-01)
+
+Found while running V6 of plan 0012 on copies of real projects. The owner approved these corrections on 2026-12-01.
+
+- **`true` to `false` at `copier update` deletes the files.** B2 and the README said the three files
+  stay. That held only for a project made before the question existed: there the answer was
+  undefined while Copier rendered the old version, and the files were excluded from both renders. For
+  a project that has `use_bqrs_plans: true` recorded, which is every project after the first update,
+  the update deletes `bqrs.md`, the numbering file and the settings file, and an edit to the settings
+  file is lost from the working tree. Observed with a project that had added a line to its settings.
+  `false` to `true` still adds the files.
+- **The help text and the README sentence are corrected** ("Applies at the first copy only" is gone).
+  Test O4 is rewritten: it checks `true` to `false` for a project from before the question, and for a
+  project with the answer recorded, and `false` to `true`.
+- **The `_exclude` expression had a defect.** `{% if not use_bqrs_plans %}` made the BQRS files look
+  project-added in an update from a pre-0008 template, and a changed `bqrs.md` then conflicted. It is
+  now `{% if not (use_bqrs_plans | default(true)) %}` (plan 0012, B2, with test R4). The O3 test did
+  not see it, because `bqrs.md` was identical in both versions of its template.
+- The decision of B2 (build no mechanism, say it in the help text and the README, pin it in O4)
+  stands. Only its facts changed.

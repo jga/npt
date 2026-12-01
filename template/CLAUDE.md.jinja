@@ -21,12 +21,11 @@ Everything else lives one link away, and is read when the task touches it.
 - **`.claude/architecture_map.md`** (always loaded, imported below) — where each capability lives
   in code. Read it before touching code.
 {% if use_bqrs_plans -%}
-- **`.claude/bqrs.md`** (not imported) — the BQRS plan shape and the plan-review rule. Read it
-  when you write or review a feature development plan that uses that shape. Skip it when plans
-  come from another tool such as SpecKit.
-- **`.claude/docs/plan_settings.md`** — where plans live, how they are numbered, how many digits,
-  how their files are named. Read it, and `.claude/plan_numbering.md`, when you create a plan. Skip
-  both when another plan tool such as SpecKit writes the plans.
+- **`.claude/bqrs.md`** (not imported) — the BQRS plan shape and the BQRS plan-review rule. Read it
+  when you write or review a BQRS plan. Skip it when plans come from another tool such as SpecKit.
+- **`.claude/docs/bqrs_plan_settings.md`** — where BQRS plans live, how they are numbered, how many
+  digits, how their files are named. Read it, and `.claude/bqrs_plan_numbering.md`, when you create a
+  BQRS plan. Skip both when another plan tool such as SpecKit writes the plans.
 {% endif -%}
 - **`.claude/docs/environment.md`** — setup, dependency pinning, provider quirks. Read when
   touching the environment, or before running a one-off script outside the normal commands.

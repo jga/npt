@@ -1,11 +1,11 @@
-# BQRS: the plan shape and the plan review
+# BQRS plans: the shape and the review
 
-This file is not imported by `CLAUDE.md`. Read it when you write or review a plan that uses the
-BQRS shape. A project that writes plans with another tool does not need it.
+This file is not imported by `CLAUDE.md`. Read it when you write or review a BQRS plan. A project
+that writes its plans with another tool does not need it.
 
-## How to review a plan (standing preference)
+## How to review a BQRS plan (standing preference)
 
-A review is not finished until the plan carries two things:
+A review is not finished until the BQRS plan carries two things:
 
 1. **Blockers** — anything where a wrong answer produces a system that is quietly *incorrect*,
    not merely suboptimal.
@@ -33,9 +33,9 @@ project has paid for.
 **If a review finds no blockers, say so and say why.** An absent section reads as an unfinished
 review. The same applies to questions.
 
-## The shape of a plan (BQRS)
+## The shape of a BQRS plan
 
-A plan's decision part is four sections, in this order: **B**lockers, **Q**uestions,
+A BQRS plan's decision part is four sections, in this order: **B**lockers, **Q**uestions,
 **R**ecommendations, **S**equencing. They come after the explanatory sections (summary,
 motivation, design, scope) and before any dated notes.
 
@@ -48,8 +48,8 @@ motivation, design, scope) and before any dated notes.
 
 ## One solution, in two places (standing preference)
 
-Every blocker and every question has one solution: the action the plan recommends or, after the
-owner decides, the action the owner chose. Write that solution in two places. Both say the same
+Every blocker and every question has one solution: the action the BQRS plan recommends or, after
+the owner decides, the action the owner chose. Write that solution in two places. Both say the same
 thing.
 
 1. **In the item.** It is the last part of the item, after the description of the problem or of
@@ -74,7 +74,7 @@ Rules:
   Move it into its item.
 - **Order.** Put the entries in priority order. The ID identifies an entry, not its position.
 
-Before you call a plan finished:
+Before you call a BQRS plan finished:
 
 1. Count the headings that start `### B` or `### Q`. Count the headings that start `#### B` or
    `#### Q` in Recommendations. The two counts are equal.
@@ -111,8 +111,9 @@ of that charge.
 **Recommendation.** Three retries, with waits of 1 s, 2 s and 4 s.
 ```
 
-## Where plans go, and how they are numbered (standing preference)
+## Where BQRS plans go, and how they are numbered (standing preference)
 
-The location, the numbering, the digits and the file name of a plan are settings of the
-repository. Read `.claude/docs/plan_settings.md`, and follow `.claude/plan_numbering.md`, before
-you create a plan. Run the checklist in that file before you call a numbered plan finished.
+The location, the numbering, the digits and the file name of a BQRS plan are settings of the
+repository. Read `.claude/docs/bqrs_plan_settings.md`, and follow `.claude/bqrs_plan_numbering.md`,
+before you create a BQRS plan. Run the checklist in that file before you call a numbered BQRS plan
+finished.

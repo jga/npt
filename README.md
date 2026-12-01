@@ -56,8 +56,9 @@ The script has two use cases:
 
 Copier asks the remaining questions: a one-line description, the language, the source
 directory (`src`, or `.` for `ansible`), whether to include the BQRS plan files
-(`use_bqrs_plans`), and whether the project uses SpecKit (`use_speckit`). The script never passes `--overwrite`. If a template file would change a file you
-already have, Copier asks you, or keeps your file when it has no terminal.
+(`use_bqrs_plans`), and whether the project uses SpecKit (`use_speckit`). The script never passes
+`--overwrite`. If a template file would change a file you already have, Copier asks you, or keeps
+your file when it has no terminal.
 
 ## What is in the script
 
@@ -130,12 +131,28 @@ uvx --from copier==9.19.1 copier update --vcs-ref <commit-sha>
 `copier update` reads `.copier-answers.yml`, and does a three-way merge between the old template,
 the new template and your files. It needs a clean git working tree, and a git repository. Only
 template-owned files change: `.claude/conventions.md`, `.claude/bqrs.md` and
-`.claude/plan_numbering.md`. Everything else is yours after the first copy, including
-`.claude/docs/plan_settings.md`. After an update, search the project for `<<<<<<<`. A
+`.claude/bqrs_plan_numbering.md`. Everything else is yours after the first copy, including
+`.claude/docs/bqrs_plan_settings.md`. After an update, search the project for `<<<<<<<`. A
 template-owned file that you edited can come out of the merge with conflict markers, and
-`copier update` still exits 0. `use_bqrs_plans` is read at the first copy. In `copier update`,
-changing it from `false` to `true` adds the three BQRS plan files, and changing it from `true` to
-`false` leaves them. Neither edits `CLAUDE.md` or `README.md`.
+`copier update` still exits 0. In `copier update`, changing `use_bqrs_plans` from `false` to `true`
+adds the three BQRS plan files, and changing it from `true` to `false` deletes them, including your
+settings file and its edits. Neither edits `CLAUDE.md` or `README.md`.
+
+### Moving a project to the renamed BQRS plan files
+
+The template renamed two files: `.claude/plan_numbering.md` is now `.claude/bqrs_plan_numbering.md`,
+and `.claude/docs/plan_settings.md` is now `.claude/docs/bqrs_plan_settings.md`. The second file is
+yours, so do this in the project **before** `copier update`:
+
+```bash
+git mv .claude/docs/plan_settings.md .claude/docs/bqrs_plan_settings.md
+# in CLAUDE.md, change the two links: plan_settings.md and plan_numbering.md to the new names
+git commit -am "Rename the BQRS plan settings file"
+```
+
+Without this step, `copier update` deletes your settings file, writes a new one with the defaults,
+and leaves `CLAUDE.md` naming files that no longer exist. It exits 0. Do not rename
+`plan_numbering.md` yourself: Copier deletes the old file and adds the new one.
 
 ## Threat model
 
