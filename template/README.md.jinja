@@ -7,11 +7,11 @@
 | Path | What it holds |
 |---|---|
 | `CLAUDE.md` | Orientation for Claude Code and for humans. Thin on purpose. |
-| `.claude/` | Imported conventions, the architecture map, the BQRS plan shape, optional reference docs. |
+| `.claude/` | Imported conventions, the architecture map, {% if use_bqrs_plans %}the BQRS plan shape, {% endif %}optional reference docs. |
 | `journal/misc/` | Free-form notes. |
 | `journal/CHANGELOG.md` | One line per change, newest first. |
 
 ## Working on this project
 
-Plan before building. Follow `.claude/conventions.md`. The BQRS plan shape is in
-`.claude/bqrs.md`.
+Plan before building. Follow `.claude/conventions.md`.{% if use_bqrs_plans %} The BQRS plan shape is in
+`.claude/bqrs.md`.{% endif %}

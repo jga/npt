@@ -91,6 +91,11 @@ ensure_gitignore_lines() {
   done
 }
 
+# Print the language answer. Prints nothing if the template has no such question.
+answered_language() {
+  awk '$1 == "language:" { print $2; exit }' .copier-answers.yml 2>/dev/null || true
+}
+
 run_copier() {
   uvx --from "copier==$COPIER_VERSION" copier copy \
     --data "project_name=$NAME" \
@@ -168,10 +173,20 @@ main() {
 
   ensure_gitignore_lines
 
+  local lang
+  lang=$(answered_language)
   if [[ -e pyproject.toml ]]; then
     printf 'pyproject.toml exists: skipped uv init\n'
-  else
+  elif [[ -z $lang || $lang == *python* ]]; then
+    [[ -n $lang ]] || printf 'no language answer: running uv init\n'
     uv init --no-workspace .
+  else
+    printf 'language is %s: skipped uv init\n' "$lang"
+    # uv init also runs git init. Keep that for the other languages.
+    if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      git init -q .
+      printf 'created git repository\n'
+    fi
   fi
 
   printf '\ndone: %s\ntemplate commit: %s\n' "$PWD" "$SHA"

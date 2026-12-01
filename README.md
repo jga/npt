@@ -4,11 +4,13 @@ New Project Template (NPT).
 
 A [Copier](https://copier.readthedocs.io) template for the Claude Code project layer: a thin
 `CLAUDE.md`, imported convention files under `.claude/`, a `journal/` directory, and a starter
-`README.md`. A bash script, `npt-copier`, applies the template and runs `uv init` for you.
+`README.md`. A bash script, `npt-copier`, applies the template. For a Python project it also runs
+`uv init`.
 
 The template is a layer, not a project scaffold. It creates no `pyproject.toml` or
-`package.json`. The script adds `pyproject.toml` with `uv init`. For a JS or TS project, use the
-by-hand steps below with `npm create` in place of `uv init`.
+`package.json`. The script adds `pyproject.toml` with `uv init`, only when the `language` answer is
+`python` or `python+typescript`. For `typescript` and `other` it makes a git repository and nothing
+else. For a JS or TS project, run `npm create` yourself after the script.
 
 ## Set up the script
 
@@ -47,13 +49,14 @@ Set `NPT_REPO_URL` to use a fork or a local clone as the template source.
 The script has two use cases:
 
 1. **A new project.** The directory does not exist. The script creates it, applies the template,
-   and runs `uv init`.
+   and, for a Python answer, runs `uv init`.
 2. **A bare or minimal directory.** The directory exists and holds some files, but has no
-   `pyproject.toml`. The script keeps your files, applies the template, and runs `uv init`. If a
-   `pyproject.toml` already exists, it skips `uv init`.
+   `pyproject.toml`. The script keeps your files, applies the template, and, for a Python answer,
+   runs `uv init`. If a `pyproject.toml` already exists, it skips `uv init`.
 
-Copier asks the remaining questions: a one-line description, the language, and the source
-directory. The script never passes `--overwrite`. If a template file would change a file you
+Copier asks the remaining questions: a one-line description, the language, the source
+directory (`src`, or `.` for `ansible`), whether to include the BQRS plan files
+(`use_bqrs_plans`), and whether the project uses SpecKit (`use_speckit`). The script never passes `--overwrite`. If a template file would change a file you
 already have, Copier asks you, or keeps your file when it has no terminal.
 
 ## What is in the script
@@ -76,9 +79,12 @@ already have, Copier asks you, or keeps your file when it has no terminal.
 8. Make sure `.gitignore` has the lines `.env`, `.env.*` and `.claude/settings.local.json`. Lines
    are only appended, never removed, and each one added is printed. A new project already has them
    from the template.
-9. Run `uv init --no-workspace .` unless `pyproject.toml` exists. `--no-workspace` stops `uv`
-   from adding the project to a parent directory's workspace.
-10. Print the directory and the template commit. Record the commit in your notes.
+9. Read the `language` answer from `.copier-answers.yml`.
+10. Run `uv init --no-workspace .` unless `pyproject.toml` exists or the answer has no `python` in
+    it. `--no-workspace` stops `uv` from adding the project to a parent directory's workspace. If
+    the script skips `uv init` for the answer, it runs `git init` unless the directory is already
+    inside a git work tree.
+11. Print the directory and the template commit. Record the commit in your notes.
 
 If Copier fails and the script created the directory, the script removes it with `rmdir`, which
 only removes an empty directory.
@@ -125,7 +131,11 @@ uvx --from copier==9.19.1 copier update --vcs-ref <commit-sha>
 the new template and your files. It needs a clean git working tree, and a git repository. Only
 template-owned files change: `.claude/conventions.md`, `.claude/bqrs.md` and
 `.claude/plan_numbering.md`. Everything else is yours after the first copy, including
-`.claude/docs/plan_settings.md`.
+`.claude/docs/plan_settings.md`. After an update, search the project for `<<<<<<<`. A
+template-owned file that you edited can come out of the merge with conflict markers, and
+`copier update` still exits 0. `use_bqrs_plans` is read at the first copy. In `copier update`,
+changing it from `false` to `true` adds the three BQRS plan files, and changing it from `true` to
+`false` leaves them. Neither edits `CLAUDE.md` or `README.md`.
 
 ## Threat model
 
@@ -152,3 +162,6 @@ uv run --with copier==9.19.1 --with pytest pytest -q tests
 `tests/test_generate.py` generates projects into temp directories, and runs the script against a
 local copy of the template. It also runs `shellcheck` through `uvx`. The SpecKit test (T10) is
 skipped when the `specify` CLI is not on `PATH`.
+
+The tests ignore your global and system git config (they set `GIT_CONFIG_GLOBAL` and
+`GIT_CONFIG_NOSYSTEM`). This needs a git that reads those variables (the suite ran on git 2.34.1).

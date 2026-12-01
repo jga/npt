@@ -13,12 +13,19 @@ _skip_if_exists:
   - .claude/docs/plan_settings.md
   - journal/CHANGELOG.md
 
+_exclude:
+  - "{% if not use_bqrs_plans %}.claude/bqrs.md{% endif %}"
+  - "{% if not use_bqrs_plans %}.claude/plan_numbering.md{% endif %}"
+  - "{% if not use_bqrs_plans %}.claude/docs/plan_settings.md{% endif %}"
+
 _message_after_copy: |
-  Next steps (nothing was run for you):
-    git init                                   # if this is a new directory
+  Next steps:
+    git init                                   # only if this directory is not yet a git repository
     Set up the environment                     # see .claude/docs/environment.md
     Fill out README.md and CLAUDE.md
-    specify init --here --force --integration claude
+  {%- if use_speckit %}
+    specify init --here --force --integration claude   # SpecKit
+  {%- endif %}
 
 project_name:
   type: str
@@ -32,12 +39,22 @@ one_line_description:
 
 language:
   type: str
-  help: Primary language (drives .gitignore and the Commands block only)
-  choices: [python, typescript, python+typescript, other]
+  help: Primary language (drives .gitignore, the Commands block, and whether npt-copier runs uv init)
+  choices: [python, typescript, python+typescript, other, bash, ansible]
   default: python
 
 source_dir:
   type: str
   help: Directory whose files the architecture map tracks
-  default: src
+  default: "{% if language == 'ansible' %}.{% else %}src{% endif %}"
   validator: "{% if not (source_dir | regex_search('^[A-Za-z0-9_./-]+$')) %}letters, digits, _ . / - only{% endif %}"
+
+use_bqrs_plans:
+  type: bool
+  help: Include the BQRS plan files (turn off for a small script or playbook repo). Applies at the first copy only
+  default: true
+
+use_speckit:
+  type: bool
+  help: Will this project use SpecKit? If yes, the closing message includes the specify init command
+  default: false

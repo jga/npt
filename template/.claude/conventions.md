@@ -21,10 +21,12 @@ for something said in chat rather than written in a file. Say "as I noted earlie
 
 The map is only worth reading if it is updated in the same change that moves the ground truth.
 
-**When a task creates or deletes a file under `{source_dir}`, update the map in that same task,
-before calling the task done.**
+**When a task creates or deletes a file under the source directory, update the map in that same
+task, before calling the task done.** The map names that directory in its first lines. Files in
+`journal/` and `.claude/`, and the root files `CLAUDE.md`, `README.md` and `.gitignore`, never
+count, even when the source directory is `.`.
 
-- A **new module** gets a row: its name, what it does in one or two sentences, which plan it
+- A **new module** gets a row: its name, what it does in one or two sentences, which plan or spec it
   belongs to, and anything a future reader would otherwise have to rediscover.
 - A **deleted module** gets its row struck through with what superseded it, or removed outright if
   nothing did. Say which. A row that silently vanishes reads as an oversight.

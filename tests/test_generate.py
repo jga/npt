@@ -66,6 +66,8 @@ def data_args(**overrides):
     answers = {**ANSWERS, **overrides}
     out = []
     for key, value in answers.items():
+        if value is None:
+            continue
         out += ["--data", f"{key}={value}"]
     return out
 
@@ -109,9 +111,15 @@ def tree_checksums(root: Path) -> dict:
 # --- checks (each is reused by its negative control) -----------------------------------------
 
 
-def assert_layout(project: Path):
+BQRS_PLAN_FILES = [".claude/bqrs.md", ".claude/plan_numbering.md", ".claude/docs/plan_settings.md"]
+
+
+def assert_layout(project: Path, use_bqrs_plans=True):
     for rel in REQUIRED:
-        assert (project / rel).exists(), f"missing {rel}"
+        if rel in BQRS_PLAN_FILES and not use_bqrs_plans:
+            assert not (project / rel).exists(), f"must not exist: {rel}"
+        else:
+            assert (project / rel).exists(), f"missing {rel}"
     for rel in FORBIDDEN:
         assert not (project / rel).exists(), f"must not exist: {rel}"
 
@@ -185,12 +193,23 @@ def test_t1_negative_control(tmp_path):
         assert_layout(project)
 
 
-@pytest.mark.parametrize("language", ["python", "typescript", "python+typescript", "other"])
+LANGUAGES = yaml.safe_load((REPO / "copier.yml").read_text())["language"]["choices"]
+
+
+def commands_block(project: Path) -> str:
+    return (project / "CLAUDE.md").read_text().split("## Commands", 1)[1].split("\n@", 1)[0]
+
+
+def assert_has_a_command(commands: str):
+    assert any(line.startswith("- ") for line in commands.splitlines()), "empty Commands block"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_t1_every_language_generates(tmp_path, language):
     project = generate(REPO, tmp_path / "p", language=language)
     assert_layout(project)
-    commands = (project / "CLAUDE.md").read_text().split("## Commands", 1)[1]
-    assert "Run tests" in commands
+    commands = commands_block(project)
+    assert_has_a_command(commands)
     assert ("(Python)" in commands) == ("python" in language)
     assert ("(TypeScript)" in commands) == ("typescript" in language)
 
@@ -908,3 +927,560 @@ def test_p3_negative_control_a_template_without_the_files_adds_nothing(tmp_path)
     project, claude_before = run_p3(tmp_path, add_in_new_version=False)
     with pytest.raises(AssertionError):
         assert_p3(project, claude_before)
+
+
+# --- plan 0005: uv init only for Python answers, tests U1 to U4 -------------------------------
+
+PYTHON_FILES = ["pyproject.toml", ".python-version", "src"]
+RUNS_UV_INIT = {
+    "python": True,
+    "python+typescript": True,
+    "typescript": False,
+    "other": False,
+    "bash": False,
+    "ansible": False,
+}
+
+
+def assert_uv_init_result(project: Path, ran: bool):
+    for name in PYTHON_FILES:
+        assert (project / name).exists() == ran, f"{name}: expected exists={ran}"
+    assert (project / ".git").is_dir(), "no git repository"
+
+
+def run_for_language(tmp_path: Path, language: str) -> Path:
+    repo, shas = npt_repo(tmp_path)
+    work = tmp_path / "work"
+    work.mkdir()
+    args = ["proj", shas[1], "--", "--defaults", "--data", "one_line_description=A demo",
+            "--data", f"language={language}"]
+    script(args, work, repo, check=True)
+    return work / "proj"
+
+
+@needs_uv
+@pytest.mark.parametrize("language", sorted(RUNS_UV_INIT))
+def test_u1_uv_init_runs_only_for_python_answers(tmp_path, language):
+    assert_uv_init_result(run_for_language(tmp_path, language), RUNS_UV_INIT[language])
+
+
+@needs_uv
+def test_u1_negative_control_uv_init_on_a_non_python_project_is_caught(tmp_path):
+    project = run_for_language(tmp_path, "other")
+    uv_init(project)
+    with pytest.raises(AssertionError):
+        assert_uv_init_result(project, False)
+
+
+def language_choices(copier_yml: Path) -> set:
+    return set(yaml.safe_load(copier_yml.read_text())["language"]["choices"])
+
+
+def test_u2_every_language_choice_is_classified():
+    assert language_choices(REPO / "copier.yml") == set(RUNS_UV_INIT)
+
+
+def test_u2_negative_control_an_unclassified_choice_is_caught(tmp_path):
+    scratch = tmp_path / "copier.yml"
+    scratch.write_text((REPO / "copier.yml").read_text().replace("ansible]", "ansible, rust]"))
+    assert language_choices(scratch) != set(RUNS_UV_INIT)
+
+
+def run_answered_language(directory: Path):
+    return subprocess.run(
+        ["bash", "-c", 'source "$1" && answered_language', "bash", str(SCRIPT)],
+        cwd=directory, capture_output=True, text=True,
+    )
+
+
+@pytest.mark.parametrize("content", [None, "_commit: abc1234\nproject_name: x\n"])
+def test_u3_missing_answer_prints_nothing_and_exits_0(tmp_path, content):
+    if content is not None:
+        (tmp_path / ".copier-answers.yml").write_text(content)
+    result = run_answered_language(tmp_path)
+    assert (result.returncode, result.stdout) == (0, "")
+
+
+def test_u3_negative_control_the_function_reads_the_answer(tmp_path):
+    (tmp_path / ".copier-answers.yml").write_text("language: other\n")
+    assert run_answered_language(tmp_path).stdout == "other\n"
+
+
+@needs_uv
+def test_u4_inside_an_existing_work_tree_no_second_repository_is_made(tmp_path):
+    outer = tmp_path / "outer"
+    outer.mkdir()
+    git(outer, "init", "-q", "-b", "main")
+    repo, shas = npt_repo(tmp_path)
+    args = ["proj", shas[1], "--", "--defaults", "--data", "one_line_description=A demo",
+            "--data", "language=other"]
+    script(args, outer, repo, check=True)
+    assert not (outer / "proj" / ".git").exists()
+    assert not (outer / "proj" / "pyproject.toml").exists()
+
+
+# --- plan 0006: the tests ignore the developer's git config, test G1 --------------------------
+
+HOSTILE_GIT_CONFIG = "[tag]\n\tgpgsign = true\n[commit]\n\tgpgsign = true\n"
+
+
+def effective_git_config(cwd: Path, env=None):
+    """The git settings a subprocess sees, outside any repository."""
+    return subprocess.run(
+        ["git", "config", "--list", "--show-origin"],
+        cwd=cwd, env=env, capture_output=True, text=True,
+    )
+
+
+def test_g1_subprocesses_see_no_global_or_system_git_config(tmp_path):
+    result = effective_git_config(tmp_path)
+    assert (result.returncode, result.stdout) == (0, "")
+
+
+def test_g1_negative_control_a_global_config_is_seen_when_isolation_is_off(tmp_path):
+    hostile = tmp_path / "hostile.gitconfig"
+    hostile.write_text(HOSTILE_GIT_CONFIG)
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": str(hostile)}
+    assert "tag.gpgsign=true" in effective_git_config(tmp_path, env).stdout
+
+
+# --- plan 0007: bash and ansible answers, tests L1 to L3 ---------------------------------------
+
+LANGUAGE_COMMANDS = {
+    "bash": ["bash -n <file>", "shellcheck <file>"],
+    "ansible": ["ansible-playbook --syntax-check <playbook>", "ansible-lint"],
+}
+ANSIBLE_IGNORED = ["site.retry", ".vault_pass.txt", "collections/ansible_collections/a/b/x.yml", ".ansible/x"]
+ANSIBLE_TRACKED = ["collections/requirements.yml", "group_vars/all/vault.yml", "site.yml"]
+
+
+@pytest.mark.parametrize("language", sorted(LANGUAGE_COMMANDS))
+def test_l1_commands_block_names_the_tools(tmp_path, language):
+    commands = commands_block(generate(REPO, tmp_path / "p", language=language))
+    for command in LANGUAGE_COMMANDS[language]:
+        assert f"`{command}`" in commands
+
+
+def test_l1_negative_control_a_choice_with_no_branch_has_an_empty_block(tmp_path):
+    tpl = scratch_template(tmp_path)
+    claude = tpl / "template/CLAUDE.md.jinja"
+    claude.write_text(re.sub(r"\{% if language == 'bash' -%\}.*?\{% endif -%\}\n", "", claude.read_text(), flags=re.S))
+    project = generate(tpl, tmp_path / "p", language="bash")
+    with pytest.raises(AssertionError):
+        assert_has_a_command(commands_block(project))
+
+
+def assert_ansible_ignore_rules(project: Path):
+    git(project, "init", "-q", "-b", "main")
+    for rel in ANSIBLE_IGNORED + ANSIBLE_TRACKED:
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text("x")
+    for rel in ANSIBLE_IGNORED:
+        assert run(["git", "check-ignore", "-q", rel], cwd=project, check=False).returncode == 0, rel
+    for rel in ANSIBLE_TRACKED:
+        assert run(["git", "check-ignore", "-q", rel], cwd=project, check=False).returncode == 1, rel
+
+
+def test_l2_ansible_ignores_secrets_and_caches_not_sources(tmp_path):
+    assert_ansible_ignore_rules(generate(REPO, tmp_path / "p", language="ansible"))
+
+
+def test_l2_negative_control_ignoring_all_of_collections_hides_the_requirements_file(tmp_path):
+    project = generate(REPO, tmp_path / "p", language="ansible")
+    ignore = project / ".gitignore"
+    ignore.write_text(ignore.read_text().replace("collections/ansible_collections/", "collections/"))
+    with pytest.raises(AssertionError):
+        assert_ansible_ignore_rules(project)
+
+
+@pytest.mark.parametrize("language", [l for l in LANGUAGES if l != "ansible"])
+def test_l3_other_answers_get_no_ansible_lines(tmp_path, language):
+    project = generate(REPO, tmp_path / "p", language=language)
+    text = (project / ".gitignore").read_text()
+    assert "Ansible" not in text and ".vault_pass" not in text
+
+
+# --- plan 0008: optional BQRS plan files, tests O1 to O4 --------------------------------------------
+
+BQRS_REFERENCES = re.compile(r"bqrs|plan_settings|plan_numbering", re.IGNORECASE)
+
+
+def assert_bqrs_free_project(project: Path):
+    assert_layout(project, use_bqrs_plans=False)
+    assert_paths_resolve(project)
+    for name in ["CLAUDE.md", "README.md"]:
+        hits = BQRS_REFERENCES.findall((project / name).read_text())
+        assert not hits, f"{name} names BQRS plan files: {hits}"
+    assert yaml.safe_load((project / ".copier-answers.yml").read_text())["use_bqrs_plans"] is False
+
+
+def remove_use_bqrs_plans_tags(rel: str, text: str) -> str:
+    """The template text as it was before the use_bqrs_plans question: tags gone, content kept."""
+    if rel.endswith("README.md.jinja"):
+        return text.replace("{% if use_bqrs_plans %}", "").replace("{% endif %}", "")
+    text = text.replace("{% if use_bqrs_plans -%}\n", "")
+    return text.replace("{% endif -%}\n- **`.claude/docs/environment.md`**", "- **`.claude/docs/environment.md`**")
+
+
+def test_o1_without_bqrs_plans_the_files_and_the_references_are_gone(tmp_path):
+    assert_bqrs_free_project(generate(REPO, tmp_path / "p", use_bqrs_plans="false"))
+
+
+def test_o1_negative_control_unwrapped_references_are_caught(tmp_path):
+    tpl = scratch_template(tmp_path)
+    for rel in ["template/CLAUDE.md.jinja", "template/README.md.jinja"]:
+        path = tpl / rel
+        path.write_text(remove_use_bqrs_plans_tags(rel, path.read_text()))
+    project = generate(tpl, tmp_path / "p", use_bqrs_plans="false")
+    with pytest.raises(AssertionError):
+        assert_bqrs_free_project(project)
+
+
+@pytest.mark.parametrize("name", BQRS_PLAN_FILES)
+def test_o1_negative_control_a_file_missing_from_exclude_is_caught(tmp_path, name):
+    tpl = scratch_template(tmp_path)
+    yml = tpl / "copier.yml"
+    yml.write_text("\n".join(l for l in yml.read_text().splitlines() if name not in l) + "\n")
+    project = generate(tpl, tmp_path / "p", use_bqrs_plans="false")
+    with pytest.raises(AssertionError):
+        assert_bqrs_free_project(project)
+
+
+def test_o2_default_and_explicit_true_give_the_plan_files(tmp_path):
+    for label, overrides in {"default": {}, "true": {"use_bqrs_plans": "true"}}.items():
+        project = generate(REPO, tmp_path / label, **overrides)
+        assert_layout(project)
+        assert yaml.safe_load((project / ".copier-answers.yml").read_text())["use_bqrs_plans"] is True
+
+
+def template_before_the_question(tmp_path: Path) -> Path:
+    """A git template with no use_bqrs_plans question, tagged v0.1.0. v0.1.1 is the current template."""
+    tpl = scratch_template(tmp_path, "gittpl")
+    current = {rel: (tpl / rel).read_text() for rel in ["copier.yml", "template/CLAUDE.md.jinja", "template/README.md.jinja"]}
+    yml = current["copier.yml"]
+    yml = re.sub(r"_exclude:.*?\n\n(?=_message_after_copy)", "", yml, flags=re.S)
+    yml = re.sub(r"\nuse_bqrs_plans:.*\Z", "\n", yml, flags=re.S)
+    old = {"copier.yml": yml}
+    for rel in ["template/CLAUDE.md.jinja", "template/README.md.jinja"]:
+        old[rel] = remove_use_bqrs_plans_tags(rel, current[rel])
+    for rel, text in old.items():
+        (tpl / rel).write_text(text)
+    git(tpl, "init", "-q", "-b", "main")
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-q", "-m", "v0.1.0")
+    git(tpl, "tag", "v0.1.0")
+    for rel, text in current.items():
+        (tpl / rel).write_text(text)
+    return tpl
+
+
+def tag_v011(tpl: Path, also_change_bqrs=False):
+    if also_change_bqrs:
+        bqrs = tpl / "template/.claude/bqrs.md"
+        bqrs.write_text(bqrs.read_text() + "\nA later template change.\n")
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-q", "-m", "v0.1.1")
+    git(tpl, "tag", "v0.1.1")
+
+
+def porcelain(project: Path) -> list:
+    return git(project, "status", "--porcelain").stdout.splitlines()
+
+
+def test_o3_an_older_project_updates_with_only_its_answers_file_changed(tmp_path):
+    tpl = template_before_the_question(tmp_path)
+    tag_v011(tpl)
+    project = _generated_repo(tpl, tmp_path / "proj")
+    _update(project, "v0.1.1")
+    assert porcelain(project) == [" M .copier-answers.yml"]
+    assert "use_bqrs_plans: true" in (project / ".copier-answers.yml").read_text()
+
+
+def test_o3_negative_control_a_template_change_shows_in_the_status(tmp_path):
+    tpl = template_before_the_question(tmp_path)
+    tag_v011(tpl, also_change_bqrs=True)
+    project = _generated_repo(tpl, tmp_path / "proj")
+    _update(project, "v0.1.1")
+    assert porcelain(project) != [" M .copier-answers.yml"]
+
+
+def update_with(project: Path, ref: str, **data):
+    args = [sys.executable, "-m", "copier", "update", "--defaults", "--quiet", "--vcs-ref", ref]
+    for key, value in data.items():
+        args += ["--data", f"{key}={value}"]
+    run(args, cwd=project)
+
+
+def test_o4_the_answer_changes_the_first_copy_only(tmp_path):
+    tpl = template_before_the_question(tmp_path)
+    tag_v011(tpl)
+    # true -> false on update: the files stay, CLAUDE.md is untouched.
+    keep = _generated_repo(tpl, tmp_path / "keep")
+    claude_before = (keep / "CLAUDE.md").read_bytes()
+    update_with(keep, "v0.1.1", use_bqrs_plans="false")
+    assert_layout(keep)
+    assert (keep / "CLAUDE.md").read_bytes() == claude_before
+    # false -> true on update: the files appear, CLAUDE.md still does not name them.
+    plain = generate(tpl, tmp_path / "plain", vcs_ref="v0.1.1", use_bqrs_plans="false")
+    git(plain, "init", "-q", "-b", "main")
+    git(plain, "add", "-A")
+    git(plain, "commit", "-q", "-m", "project")
+    update_with(plain, "v0.1.1", use_bqrs_plans="true")
+    assert_layout(plain)
+    assert "bqrs" not in (plain / "CLAUDE.md").read_text()
+
+
+# --- plan 0009: the source_dir default follows the language, tests D1 to D4 ----------------------
+
+DEFAULT_SOURCE_DIR = {
+    "python": "src",
+    "typescript": "src",
+    "python+typescript": "src",
+    "other": "src",
+    "bash": "src",
+    "ansible": ".",
+}
+
+
+def recorded(project: Path, key: str):
+    return yaml.safe_load((project / ".copier-answers.yml").read_text())[key]
+
+
+def map_text(project: Path) -> str:
+    return (project / ".claude/architecture_map.md").read_text()
+
+
+@pytest.mark.parametrize("language", sorted(DEFAULT_SOURCE_DIR))
+def test_d1_the_default_source_dir_follows_the_language(tmp_path, language):
+    project = generate(REPO, tmp_path / "p", language=language, source_dir=None)
+    assert recorded(project, "source_dir") == DEFAULT_SOURCE_DIR[language]
+
+
+def test_d1_negative_control_a_plain_src_default_is_caught(tmp_path):
+    tpl = scratch_template(tmp_path)
+    yml = tpl / "copier.yml"
+    yml.write_text(re.sub(r'default: "\{% if language == \'ansible\' %\}.*?\{% endif %\}"', "default: src", yml.read_text()))
+    project = generate(tpl, tmp_path / "p", language="ansible", source_dir=None)
+    assert recorded(project, "source_dir") != DEFAULT_SOURCE_DIR["ansible"]
+
+
+def test_d1_every_language_has_a_default_row():
+    assert set(DEFAULT_SOURCE_DIR) == set(LANGUAGES)
+
+
+def test_d1_negative_control_an_unlisted_language_is_caught(tmp_path):
+    scratch = tmp_path / "copier.yml"
+    scratch.write_text((REPO / "copier.yml").read_text().replace("ansible]", "ansible, rust]"))
+    choices = set(yaml.safe_load(scratch.read_text())["language"]["choices"])
+    assert choices != set(DEFAULT_SOURCE_DIR)
+
+
+def test_d2_an_explicit_answer_wins_over_the_default(tmp_path):
+    project = generate(REPO, tmp_path / "p", language="ansible", source_dir="roles")
+    assert recorded(project, "source_dir") == "roles"
+    assert "under `roles/`" in map_text(project)
+
+
+MAP_PATHS = {".": "./", "./": "./", "src": "src/", "src/": "src/"}
+
+
+def assert_map_paths(project: Path, expected: str):
+    text = map_text(project)
+    assert f"under `{expected}`" in text and f"`{expected}main`" in text
+    assert "//" not in text
+
+
+@pytest.mark.parametrize("source_dir", sorted(MAP_PATHS))
+def test_d3_the_map_text_has_one_slash(tmp_path, source_dir):
+    project = generate(REPO, tmp_path / "p", source_dir=source_dir)
+    assert_map_paths(project, MAP_PATHS[source_dir])
+
+
+def test_d3_negative_control_without_rstrip_a_trailing_slash_doubles(tmp_path):
+    tpl = scratch_template(tmp_path)
+    page = tpl / "template/.claude/architecture_map.md.jinja"
+    page.write_text(page.read_text().replace(".rstrip('/')", ""))
+    project = generate(tpl, tmp_path / "p", source_dir="./")
+    with pytest.raises(AssertionError):
+        assert_map_paths(project, "./")
+
+
+def test_d4_update_keeps_the_recorded_answer(tmp_path):
+    tpl = scratch_template(tmp_path, "gittpl")
+    current = {rel: (tpl / rel).read_text() for rel in ["copier.yml", "template/.claude/architecture_map.md.jinja"]}
+    old_yml = re.sub(r'default: "\{% if language == \'ansible\' %\}.*?\{% endif %\}"', "default: src", current["copier.yml"])
+    (tpl / "copier.yml").write_text(old_yml)
+    page = tpl / "template/.claude/architecture_map.md.jinja"
+    page.write_text(current["template/.claude/architecture_map.md.jinja"].replace(".rstrip('/')", ""))
+    git(tpl, "init", "-q", "-b", "main")
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-q", "-m", "v0.1.0")
+    git(tpl, "tag", "v0.1.0")
+    for rel, text in current.items():
+        (tpl / rel).write_text(text)
+    git(tpl, "commit", "-q", "-am", "v0.1.1")
+    git(tpl, "tag", "v0.1.1")
+    project = generate(tpl, tmp_path / "proj", vcs_ref="v0.1.0", language="ansible", source_dir=None)
+    assert recorded(project, "source_dir") == "src"
+    git(project, "init", "-q", "-b", "main")
+    git(project, "add", "-A")
+    git(project, "commit", "-q", "-m", "project")
+    _update(project, "v0.1.1")
+    assert recorded(project, "source_dir") == "src"
+    assert git(project, "status", "--porcelain").stdout.splitlines() == [" M .copier-answers.yml"]
+
+
+# --- plan 0010: the conventions rule names no placeholder, tests C1 and C2 ---------------------
+
+PLACEHOLDER = re.compile(r"\{[A-Za-z_]+\}")
+CONVENTIONS_PATH = ".claude/conventions.md"
+
+
+def placeholder_hits(project: Path) -> list:
+    return [
+        f"{p.relative_to(project)}: {m}"
+        for p in project.rglob("*")
+        if p.is_file() and ".git" not in p.relative_to(project).parts
+        for m in PLACEHOLDER.findall(p.read_text(errors="replace"))
+    ]
+
+
+@pytest.mark.parametrize("source_dir", ["src", ".", "./"])
+def test_c1_no_generated_file_holds_a_single_brace_placeholder(tmp_path, source_dir):
+    assert placeholder_hits(generate(REPO, tmp_path / "p", source_dir=source_dir)) == []
+
+
+def test_c1_negative_control_the_old_rule_text_is_caught(tmp_path):
+    tpl = scratch_template(tmp_path)
+    rule = tpl / "template" / CONVENTIONS_PATH
+    rule.write_text(rule.read_text().replace("under the source directory,", "under `{source_dir}`,"))
+    assert placeholder_hits(generate(tpl, tmp_path / "p")) != []
+
+
+def conventions_update(tmp_path: Path, project_edit=None):
+    """A project made from the conventions text before plan 0010, updated to the current template."""
+    tpl = scratch_template(tmp_path, "gittpl")
+    current = (tpl / "template" / CONVENTIONS_PATH).read_bytes()
+    shutil.copy(FIXTURES / "conventions_before_0010.md", tpl / "template" / CONVENTIONS_PATH)
+    git(tpl, "init", "-q", "-b", "main")
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-q", "-m", "v0.1.0")
+    git(tpl, "tag", "v0.1.0")
+    (tpl / "template" / CONVENTIONS_PATH).write_bytes(current)
+    git(tpl, "commit", "-q", "-am", "v0.1.1")
+    git(tpl, "tag", "v0.1.1")
+    project = _generated_repo(tpl, tmp_path / "proj")
+    if project_edit:
+        path = project / CONVENTIONS_PATH
+        path.write_text(project_edit(path.read_text()))
+        git(project, "commit", "-q", "-am", "project edit")
+    _update(project, "v0.1.1")
+    return project
+
+
+def assert_clean_conventions_update(project: Path):
+    assert (project / CONVENTIONS_PATH).read_bytes() == (REPO / "template" / CONVENTIONS_PATH).read_bytes()
+    assert "<<<<<<<" not in (project / CONVENTIONS_PATH).read_text()
+
+
+def test_c2_an_unedited_project_updates_to_the_new_rule(tmp_path):
+    assert_clean_conventions_update(conventions_update(tmp_path))
+
+
+def test_c2_negative_control_an_edit_of_the_rule_leaves_conflict_markers(tmp_path):
+    edit = lambda text: text.replace("update the map in that same task,", "ALWAYS update the map in that same task,")
+    project = conventions_update(tmp_path, project_edit=edit)
+    with pytest.raises(AssertionError):
+        assert_clean_conventions_update(project)
+
+
+# --- plan 0011: the closing message follows the answers, tests M1 to M3 ------------------------
+
+SPECKIT_COMMAND = "specify init --here --force --integration claude"
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def closing_message(template: Path, dst: Path, **overrides) -> str:
+    """The text Copier prints after a copy. `generate` passes --quiet, which hides it."""
+    dst.mkdir(parents=True, exist_ok=True)
+    result = copier("copy", "--defaults", "--overwrite", *data_args(**overrides), template, dst)
+    return ANSI.sub("", result.stdout + result.stderr).split("Next steps", 1)[1]
+
+
+def test_m1_the_speckit_line_follows_the_answer(tmp_path):
+    assert SPECKIT_COMMAND not in closing_message(REPO, tmp_path / "a")
+    assert SPECKIT_COMMAND not in closing_message(REPO, tmp_path / "b", use_speckit="false")
+    assert SPECKIT_COMMAND in closing_message(REPO, tmp_path / "c", use_speckit="true")
+
+
+def test_m1_negative_control_an_unconditional_line_is_caught(tmp_path):
+    tpl = scratch_template(tmp_path)
+    yml = tpl / "copier.yml"
+    yml.write_text(yml.read_text().replace("{%- if use_speckit %}\n", "").replace("  {%- endif %}\n", ""))
+    assert SPECKIT_COMMAND in closing_message(tpl, tmp_path / "p")
+
+
+def recorded_use_speckit(project: Path):
+    return yaml.safe_load((project / ".copier-answers.yml").read_text()).get("use_speckit")
+
+
+def test_m1_the_question_exists_and_defaults_to_false(tmp_path):
+    assert recorded_use_speckit(generate(REPO, tmp_path / "p")) is False
+
+
+def test_m1_negative_control_a_message_with_no_question_is_caught(tmp_path):
+    tpl = scratch_template(tmp_path)
+    yml = tpl / "copier.yml"
+    yml.write_text(re.sub(r"\nuse_speckit:.*\Z", "\n", yml.read_text(), flags=re.S))
+    project = generate(tpl, tmp_path / "p")
+    assert recorded_use_speckit(project) is not False
+
+
+@pytest.mark.parametrize("use_speckit", ["false", "true"])
+def test_m2_the_message_makes_no_claim_that_the_script_contradicts(tmp_path, use_speckit):
+    message = closing_message(REPO, tmp_path / "p", use_speckit=use_speckit)
+    assert "nothing was run" not in message
+    assert "if this is a new directory" not in message
+    for line in ["only if this directory is not yet a git repository", ".claude/docs/environment.md", "Fill out README.md and CLAUDE.md"]:
+        assert line in message
+
+
+def test_m2_negative_control_the_old_message_is_caught(tmp_path):
+    tpl = scratch_template(tmp_path)
+    yml = tpl / "copier.yml"
+    yml.write_text(yml.read_text().replace("Next steps:", "Next steps (nothing was run for you):"))
+    assert "nothing was run" in closing_message(tpl, tmp_path / "p")
+
+
+def speckit_update(tmp_path: Path, also_change_bqrs=False) -> tuple:
+    """A project made before the use_speckit question, updated to the current template."""
+    tpl = scratch_template(tmp_path, "gittpl")
+    current = (tpl / "copier.yml").read_text()
+    old = re.sub(r"_message_after_copy: \|.*?\n\n", "_message_after_copy: |\n  Next steps\n\n", current, flags=re.S)
+    (tpl / "copier.yml").write_text(re.sub(r"\nuse_speckit:.*\Z", "\n", old, flags=re.S))
+    git(tpl, "init", "-q", "-b", "main")
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-q", "-m", "v0.1.0")
+    git(tpl, "tag", "v0.1.0")
+    (tpl / "copier.yml").write_text(current)
+    if also_change_bqrs:
+        bqrs = tpl / "template/.claude/bqrs.md"
+        bqrs.write_text(bqrs.read_text() + "\nA later template change.\n")
+    git(tpl, "commit", "-q", "-am", "v0.1.1")
+    git(tpl, "tag", "v0.1.1")
+    project = _generated_repo(tpl, tmp_path / "proj")
+    result = run([sys.executable, "-m", "copier", "update", "--defaults", "--vcs-ref", "v0.1.1"], cwd=project)
+    printed = ANSI.sub("", result.stdout + result.stderr)
+    return project, printed
+
+
+def test_m3_an_older_project_updates_with_only_its_answers_file_changed(tmp_path):
+    project, printed = speckit_update(tmp_path)
+    assert "Next steps" not in printed
+    assert git(project, "status", "--porcelain").stdout.splitlines() == [" M .copier-answers.yml"]
+    assert "use_speckit: false" in (project / ".copier-answers.yml").read_text()
+
+
+def test_m3_negative_control_a_template_change_shows_in_the_status(tmp_path):
+    project, _ = speckit_update(tmp_path, also_change_bqrs=True)
+    assert git(project, "status", "--porcelain").stdout.splitlines() != [" M .copier-answers.yml"]

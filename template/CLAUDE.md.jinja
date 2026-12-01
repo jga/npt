@@ -20,12 +20,14 @@ Everything else lives one link away, and is read when the task touches it.
   section, how to maintain this file and the architecture map.
 - **`.claude/architecture_map.md`** (always loaded, imported below) — where each capability lives
   in code. Read it before touching code.
+{% if use_bqrs_plans -%}
 - **`.claude/bqrs.md`** (not imported) — the BQRS plan shape and the plan-review rule. Read it
   when you write or review a feature development plan that uses that shape. Skip it when plans
   come from another tool such as SpecKit.
 - **`.claude/docs/plan_settings.md`** — where plans live, how they are numbered, how many digits,
   how their files are named. Read it, and `.claude/plan_numbering.md`, when you create a plan. Skip
   both when another plan tool such as SpecKit writes the plans.
+{% endif -%}
 - **`.claude/docs/environment.md`** — setup, dependency pinning, provider quirks. Read when
   touching the environment, or before running a one-off script outside the normal commands.
 - **`.claude/docs/known_gaps.md`** — the living "not yet done" list. Read before building near an
@@ -44,6 +46,14 @@ Everything else lives one link away, and is read when the task touches it.
 {% endif -%}
 {% if language == 'other' -%}
 - Run tests: _(fill in)_
+{% endif -%}
+{% if language == 'bash' -%}
+- Check syntax (bash): `bash -n <file>`
+- Lint (bash): `shellcheck <file>`
+{% endif -%}
+{% if language == 'ansible' -%}
+- Check syntax (Ansible): `ansible-playbook --syntax-check <playbook>`
+- Lint (Ansible): `ansible-lint`
 {% endif %}
 @.claude/conventions.md
 @.claude/architecture_map.md

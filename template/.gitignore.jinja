@@ -20,3 +20,11 @@ dist/
 coverage/
 *.tsbuildinfo
 {% endif %}
+{%- if language == 'ansible' %}
+# Ansible
+*.retry
+.vault_pass*
+*vault_password*
+collections/ansible_collections/
+.ansible/
+{% endif %}
