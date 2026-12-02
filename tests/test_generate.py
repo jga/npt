@@ -8,6 +8,7 @@ Run: uv run --with copier==9.19.1 --with pytest pytest -q tests
 """
 import hashlib
 import os
+import pty
 import re
 import shutil
 import subprocess
@@ -1653,7 +1654,7 @@ def test_r4_negative_control_an_exclude_without_a_default_conflicts(tmp_path):
     assert "<<<<<<<" in (project / ".claude/bqrs.md").read_text()
 
 
-# --- plan 0013: scripts/reinstall-npt-copier.sh, tests I1 to I8 --------------------------------
+# --- plan 0013: scripts/reinstall-npt-copier.sh, tests I1 to I9 --------------------------------
 
 REINSTALL = REPO / "scripts" / "reinstall-npt-copier.sh"
 SCRIPT_BODIES = {
@@ -1875,3 +1876,42 @@ def test_i8_readme_gives_the_command_and_the_permissions():
     assert "bash scripts/reinstall-npt-copier.sh v" in readme
     assert "chmod 755 scripts/reinstall-npt-copier.sh" in readme
     assert "not meant to be put on your `PATH`" in readme
+
+
+def view_output(script_path: Path, pager: str, on_a_terminal: bool):
+    """Run the script's view() on a line of text, with or without a terminal. Return (code, output)."""
+    command = ["bash", "-c", 'source "$1" && printf "hello\\n" | view', "bash", str(script_path)]
+    env = {**os.environ, "PAGER": pager}
+    if not on_a_terminal:
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        return result.returncode, result.stdout + result.stderr
+    master, slave = pty.openpty()
+    process = subprocess.Popen(command, stdout=slave, stderr=slave, env=env)
+    os.close(slave)
+    output = b""
+    try:
+        while chunk := os.read(master, 1024):
+            output += chunk
+    except OSError:
+        pass
+    os.close(master)
+    return process.wait(), output.decode()
+
+
+def test_i9_on_a_terminal_the_pager_is_announced_and_may_have_arguments():
+    code, output = view_output(REINSTALL, "cat -n", on_a_terminal=True)
+    assert code == 0, output
+    assert "Press q to continue. Ctrl-C stops the run and installs nothing." in output
+    assert "1\thello" in output
+
+
+def test_i9_off_a_terminal_the_text_is_streamed_with_no_hint():
+    code, output = view_output(REINSTALL, "cat -n", on_a_terminal=False)
+    assert (code, output) == (0, "hello\n")
+
+
+def test_i9_negative_control_without_the_hint_line_the_check_fails(tmp_path):
+    plain = tmp_path / "plain.sh"
+    plain.write_text(REINSTALL.read_text().replace("    printf '%s\\n' \"$PAGER_HINT\" >&2\n", ""))
+    _, output = view_output(plain, "cat -n", on_a_terminal=True)
+    assert "Press q to continue" not in output

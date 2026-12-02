@@ -67,10 +67,21 @@ signature_state() {
   esac
 }
 
-# Page long text on a terminal. Stream it when the output is a file or a pipe.
+# Page long text on a terminal, and say how to leave the pager. Stream it when the output is a
+# file or a pipe. $PAGER may hold arguments (less -R), so it is split into words.
+PAGER_HINT="Press q to continue. Ctrl-C stops the run and installs nothing."
+# In a less prompt, "." ends a condition, so the prompt uses a comma.
+LESS_HINT="Press q to continue, Ctrl-C stops the run and installs nothing"
 view() {
+  local -a pager
   if [[ -t 1 ]]; then
-    "${PAGER:-less}"
+    printf '%s\n' "$PAGER_HINT" >&2
+    if [[ -n ${PAGER:-} ]]; then
+      read -r -a pager <<<"$PAGER"
+      "${pager[@]}"
+    else
+      less -P"$LESS_HINT"
+    fi
   else
     cat
   fi

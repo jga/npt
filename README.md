@@ -69,8 +69,12 @@ step.
 4. **It checks the file.** `scripts/new-project.sh` of the tag must start with
    `#!/usr/bin/env bash` and pass `bash -n`.
 5. **It shows you the change.** It prints a diff against the installed script, or the whole script
-   if none is installed. On a terminal it pages with `$PAGER` (default `less`). If the installed
-   script is already the same, it says so and stops.
+   if none is installed. On a terminal it opens the text in a pager: `$PAGER` (which may have
+   arguments, such as `less -R`), or `less` if `PAGER` is not set. Press `q` to leave the pager and
+   go on to the prompt. `(END)` only means that you are at the last line. Ctrl-C stops the whole run
+   and installs nothing. The pager shows a reminder, and the same line is printed above it, so it
+   stays in your scrollback. If the installed script is already the same, the script says so and
+   stops.
 6. **It asks** `[y/N]`. Only `y` goes on. Anything else, or no input, installs nothing and exits 1.
 7. **It installs.** It keeps the old script as `~/.local/bin/npt-copier.previous`, writes the new
    one as `~/.local/bin/npt-copier` with mode 755, and prints the commit. It makes `~/.local/bin` if

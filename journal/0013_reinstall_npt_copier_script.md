@@ -24,7 +24,7 @@ The script turns the tag into a commit and prints it, clones the tag and checks 
 commit, checks the tag's signature with `git verify-tag`, shows a diff, and asks `[y/N]`. Only `y`
 installs. It keeps the old script as `npt-copier.previous`.
 
-The change is one new script, forty tests (I1 to I8), a README section, and one change to a test of
+The change is one new script, forty-three tests (I1 to I9), a README section, and one change to a test of
 plan 0012. Nothing in `template/` changes, and Copier never copies a file in `scripts/`.
 
 ## Motivation
@@ -76,10 +76,10 @@ Observed 2026-12-02 on this machine, with git 2.34.1 and gpg 2.2.27.
 In scope:
 
 - `scripts/reinstall-npt-copier.sh` (new, mode 755).
-- `tests/test_generate.py`: tests I1 to I8, and the check in R3.
+- `tests/test_generate.py`: tests I1 to I9, and the check in R3.
 - `README.md`: a new section "Reinstall the script from a tag", one bullet in "Set up the script",
   and one bullet in "Threat model".
-- `.github/workflows/test.yml`: the name of the test step lists test IDs. Add `I1 to I8`.
+- `.github/workflows/test.yml`: the name of the test step lists test IDs. Add `I1 to I9`.
 - One `CHANGELOG.md` line.
 
 Not in scope:
@@ -182,10 +182,21 @@ signature_state() {
   esac
 }
 
-# Page long text on a terminal. Stream it when the output is a file or a pipe.
+# Page long text on a terminal, and say how to leave the pager. Stream it when the output is a
+# file or a pipe. $PAGER may hold arguments (less -R), so it is split into words.
+PAGER_HINT="Press q to continue. Ctrl-C stops the run and installs nothing."
+# In a less prompt, "." ends a condition, so the prompt uses a comma.
+LESS_HINT="Press q to continue, Ctrl-C stops the run and installs nothing"
 view() {
+  local -a pager
   if [[ -t 1 ]]; then
-    "${PAGER:-less}"
+    printf '%s\n' "$PAGER_HINT" >&2
+    if [[ -n ${PAGER:-} ]]; then
+      read -r -a pager <<<"$PAGER"
+      "${pager[@]}"
+    else
+      less -P"$LESS_HINT"
+    fi
   else
     cat
   fi
@@ -286,12 +297,12 @@ Points about its behaviour:
 
 **Change 2.** Tests, at the end of `tests/test_generate.py`. They need no network: a local git repo
 with tags stands in for GitHub. The signed-tag tests make a throwaway key in a temp `GNUPGHOME`, and
-are skipped when `gpg` is not on `PATH`. All forty ran and passed in a scratch copy, with the rest
-of the suite (176 of 176). Their test IDs are `I1` to `I8`. The IDs `T`, `N`, `P`, `U`, `G`, `L`,
+are skipped when `gpg` is not on `PATH`. All forty-three ran and passed, with the rest
+of the suite (179 of 179). Their test IDs are `I1` to `I9`. The IDs `T`, `N`, `P`, `U`, `G`, `L`,
 `O`, `D`, `C`, `M` and `R` are in use:
 
 ```python
-# --- plan 0013: scripts/reinstall-npt-copier.sh, tests I1 to I8 --------------------------------
+# --- plan 0013: scripts/reinstall-npt-copier.sh, tests I1 to I9 --------------------------------
 
 REINSTALL = REPO / "scripts" / "reinstall-npt-copier.sh"
 SCRIPT_BODIES = {
@@ -513,6 +524,45 @@ def test_i8_readme_gives_the_command_and_the_permissions():
     assert "bash scripts/reinstall-npt-copier.sh v" in readme
     assert "chmod 755 scripts/reinstall-npt-copier.sh" in readme
     assert "not meant to be put on your `PATH`" in readme
+
+
+def view_output(script_path: Path, pager: str, on_a_terminal: bool):
+    """Run the script's view() on a line of text, with or without a terminal. Return (code, output)."""
+    command = ["bash", "-c", 'source "$1" && printf "hello\\n" | view', "bash", str(script_path)]
+    env = {**os.environ, "PAGER": pager}
+    if not on_a_terminal:
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        return result.returncode, result.stdout + result.stderr
+    master, slave = pty.openpty()
+    process = subprocess.Popen(command, stdout=slave, stderr=slave, env=env)
+    os.close(slave)
+    output = b""
+    try:
+        while chunk := os.read(master, 1024):
+            output += chunk
+    except OSError:
+        pass
+    os.close(master)
+    return process.wait(), output.decode()
+
+
+def test_i9_on_a_terminal_the_pager_is_announced_and_may_have_arguments():
+    code, output = view_output(REINSTALL, "cat -n", on_a_terminal=True)
+    assert code == 0, output
+    assert "Press q to continue. Ctrl-C stops the run and installs nothing." in output
+    assert "1\thello" in output
+
+
+def test_i9_off_a_terminal_the_text_is_streamed_with_no_hint():
+    code, output = view_output(REINSTALL, "cat -n", on_a_terminal=False)
+    assert (code, output) == (0, "hello\n")
+
+
+def test_i9_negative_control_without_the_hint_line_the_check_fails(tmp_path):
+    plain = tmp_path / "plain.sh"
+    plain.write_text(REINSTALL.read_text().replace("    printf '%s\\n' \"$PAGER_HINT\" >&2\n", ""))
+    _, output = view_output(plain, "cat -n", on_a_terminal=True)
+    assert "Press q to continue" not in output
 ```
 
 Also, in the test `assert_migration_is_documented` (plan 0012, test R3), replace the check of the
@@ -565,8 +615,12 @@ step.
 4. **It checks the file.** `scripts/new-project.sh` of the tag must start with
    `#!/usr/bin/env bash` and pass `bash -n`.
 5. **It shows you the change.** It prints a diff against the installed script, or the whole script
-   if none is installed. On a terminal it pages with `$PAGER` (default `less`). If the installed
-   script is already the same, it says so and stops.
+   if none is installed. On a terminal it opens the text in a pager: `$PAGER` (which may have
+   arguments, such as `less -R`), or `less` if `PAGER` is not set. Press `q` to leave the pager and
+   go on to the prompt. `(END)` only means that you are at the last line. Ctrl-C stops the whole run
+   and installs nothing. The pager shows a reminder, and the same line is printed above it, so it
+   stays in your scrollback. If the installed script is already the same, the script says so and
+   stops.
 6. **It asks** `[y/N]`. Only `y` goes on. Anything else, or no input, installs nothing and exits 1.
 7. **It installs.** It keeps the old script as `~/.local/bin/npt-copier.previous`, writes the new
    one as `~/.local/bin/npt-copier` with mode 755, and prints the commit. It makes `~/.local/bin` if
@@ -589,7 +643,7 @@ model", after "Pin by commit SHA, not by tag. A tag can move.":
   and asks before it writes. It never runs the script it installs.
 ```
 
-**Change 4.** Add `I1 to I8` to the CI step name. Commit the script with its execute bit
+**Change 4.** Add `I1 to I9` to the CI step name. Commit the script with its execute bit
 (`git ls-files -s scripts/reinstall-npt-copier.sh` must show `100755`). One `CHANGELOG.md` line, after
 the MAJOR line of plan 0012:
 
@@ -599,7 +653,7 @@ the MAJOR line of plan 0012:
 
 | ID | Check | Negative control |
 |---|---|---|
-| V1 | The full suite passes. On `7d37f8e` the count is 136 on a git-free copy, and 176 with this plan. | Each row below. |
+| V1 | The full suite passes. On `7d37f8e` the count is 136 on a git-free copy, and 179 with this plan. | Each row below. |
 | V2 | **I1**: `valid_tag` accepts four tags (`v0.3.0`, `v1.0.0`, `v10.20.30`, `v0.0.0`) and refuses fourteen (no `v`, two parts, four parts, a pre-release, build metadata, capital `V`, a branch name, a leading zero, `v1..2`, spaces, empty, a shell fragment, a trailing newline). | A scratch script with the pattern `^v[0-9.]+$` accepts `v1..2`. Observed 2026-12-02. |
 | V3 | **I2**: a bad argument, a second argument, or none exits 2, creates no `.local` directory, runs no command from the argument, and says "Skipped: nothing was installed". `--help` exits 0. | A valid tag in the same harness (I3) installs. |
 | V4 | **I3**: the installed file is the script of the tag, not of `HEAD` (they differ in the test), has mode 755, the old script is `npt-copier.previous`, no `npt-copier.new` is left, and the diff is printed. A first install makes `~/.local/bin`. | The test asserts that the tag's text differs from the text of `HEAD`. |
@@ -607,6 +661,7 @@ the MAJOR line of plan 0012:
 | V6 | **I7**: with a throwaway key, a signed tag prints `signature: good`. An unknown key and an unsigned tag print a warning and go on. A signed tag changed after signing is "bad", exits 1 and installs nothing. | The unforged tag in the same test is good. |
 | V7 | **I8**: no `eval`, `curl`, `wget` or `sh -c` in the script, the file is executable, `shellcheck` passes, and the README holds the `bash scripts/reinstall-npt-copier.sh v` command, the `chmod 755` line and "not meant to be put on your `PATH`". | A planted `eval "$1"` fails the gate. |
 | V8 | The scrub gate (`test_n10_scrub_gate_covers_scripts`) passes on the new file. | It already has its control (N10). |
+| V10 | **I9**: on a terminal (a pty), the hint "Press q to continue. Ctrl-C stops the run and installs nothing." is printed before the pager, and a `$PAGER` with arguments (`cat -n`) works. Off a terminal, the text is streamed with no hint. | A scratch script without the hint line: the hint is absent. Observed 2026-12-02. |
 | V9 | By hand, once, after the tag `v0.3.0` is pushed: `bash scripts/reinstall-npt-copier.sh v0.3.0`, answer `y`. Then `diff ~/.local/bin/npt-copier <(git show v0.3.0:scripts/new-project.sh)` is empty, `~/.local/bin/npt-copier.previous` is the old script, and `npt-copier` makes a `language=other` project with no `pyproject.toml`. | Not run. It needs the tag. |
 
 V1 to V8 ran in a scratch copy on 2026-12-02. On the real remote, a dry run (answering no to every
@@ -775,10 +830,11 @@ checkout and to set mode 755 only if you want to run it by its path.
 
 ## Implementation notes (2026-12-02)
 
-- The script, tests I1 to I8, the change to R3, the README section and two bullets, the CI step name
+- The script, tests I1 to I8 (I9 came later, see Corrections), the change to R3, the README section and two bullets, the CI step name
   and `CHANGELOG.md` are in the working tree, uncommitted. The script and the tests are
   byte-identical to the prototype that passed. The script has mode 100755 in the index.
-- Suite on a git-free copy: 176 passed (136 plus 40). `shellcheck` passes (test I8).
+- Suite on a git-free copy: 176 passed (136 plus 40). `shellcheck` passes (test I8). After the
+  Corrections below it is 179.
 - Dry run of the script from the repo against the real remote, answering no to every prompt:
   `--help` exits 0, `v0.1.0` printed `signature: good` and "already the script of v0.1.0", a missing
   tag exited 1, and `0.3.0`, `v0.3`, `v1.0.0-rc.1` and no argument exited 2. Running the file by its
@@ -789,3 +845,26 @@ checkout and to set mode 755 only if you want to run it by its path.
   the bullet. The bullet was also rewrapped to 100 columns in the README, so the README differs from
   the scratch prototype by those four lines only.
 - V9, the first real install, has not been run. It needs the tag `v0.3.0` on the remote.
+
+## Corrections (2026-12-02)
+
+Found by the owner's first real run, `bash scripts/reinstall-npt-copier.sh v0.3.0` on a terminal.
+
+- **The pager was not explained.** The diff opens in `less`. At the end `less` shows `(END)` and waits
+  for `q`. The owner did not know that, pressed Ctrl-C, and ended the run. That is safe (nothing is
+  written before the prompt, and the temp clone is removed), but it looked like a hang. The
+  README said "pages with `$PAGER` (default `less`)" and gave no way out. Now `view()` prints
+  "Press q to continue. Ctrl-C stops the run and installs nothing." above the pager (so it stays in
+  the scrollback), and the default `less` shows the same text in its bottom line. A comma replaces
+  the period in the `less` prompt, because `.` ends a condition in a `less` prompt string. README
+  step 5 says to press `q`, that `(END)` only marks the last line, and that Ctrl-C installs nothing.
+- **A `$PAGER` with arguments failed.** `"${PAGER:-less}"` was quoted, so `PAGER="less -R"` or
+  `PAGER="cat -n"` gave "command not found" (exit 127). `view()` now splits `$PAGER` into words. The
+  owner's `PAGER` is unset, so the owner was not hit. Found by checking the pager path.
+- **Tests I9** (three) hold both: the hint on a pty, a `PAGER` with an argument, no hint off a
+  terminal. They use a pty and `PAGER=cat -n`, not an interactive `less`. The `less` prompt was
+  checked by hand on a pty (`script`): the hint appeared above the pager and in the bottom line.
+- The owner's run installed the script of `v0.3.0` (commit `7d37f8e`, signature good). The installed
+  file is byte-identical to `scripts/new-project.sh` at that tag, `npt-copier.previous` is the old
+  script, and a `language=other` project made with it has no Python files.
+- Five temp clones from my first draft (before the trap fix) were left in `/tmp`, and were removed.
