@@ -1620,7 +1620,8 @@ MIGRATION_COMMAND = "git mv .claude/docs/plan_settings.md .claude/docs/bqrs_plan
 
 def assert_migration_is_documented(readme: str, changelog: str):
     assert MIGRATION_COMMAND in readme, "README does not give the rename command"
-    assert MIGRATION_COMMAND in changelog.strip().splitlines()[-1], "last CHANGELOG line does not give it"
+    major = [line for line in changelog.splitlines() if line.startswith("- Unreleased — MAJOR")]
+    assert major and MIGRATION_COMMAND in major[-1], "the MAJOR CHANGELOG line does not give it"
 
 
 def test_r3_the_rename_command_is_in_the_readme_and_the_changelog():
@@ -1650,3 +1651,227 @@ def test_r4_negative_control_an_exclude_without_a_default_conflicts(tmp_path):
     project = _generated_repo(tpl, tmp_path / "proj")
     _update(project, "v0.1.1")
     assert "<<<<<<<" in (project / ".claude/bqrs.md").read_text()
+
+
+# --- plan 0013: scripts/reinstall-npt-copier.sh, tests I1 to I8 --------------------------------
+
+REINSTALL = REPO / "scripts" / "reinstall-npt-copier.sh"
+SCRIPT_BODIES = {
+    "v0.1.0": "#!/usr/bin/env bash\necho one\n",
+    "v0.2.0": "#!/usr/bin/env bash\necho two\n",
+    "head": "#!/usr/bin/env bash\necho three, after the last tag\n",
+}
+
+
+def reinstall_repo(tmp_path: Path, sign_with=None) -> Path:
+    """A local repo whose scripts/new-project.sh differs at v0.1.0, at v0.2.0 and at HEAD."""
+    repo = tmp_path / "npt_origin"
+    (repo / "scripts").mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    for tag in ("v0.1.0", "v0.2.0", "head"):
+        (repo / "scripts" / "new-project.sh").write_text(SCRIPT_BODIES[tag])
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", tag)
+        if tag != "head":
+            if tag == "v0.2.0" and sign_with:
+                git(repo, "-c", f"user.signingkey={sign_with}", "tag", "-s", tag, "-m", tag)
+            else:
+                git(repo, "tag", "-a", tag, "-m", tag)
+    return repo
+
+
+def run_reinstall(args, home: Path, repo: Path, stdin="", extra_env=None):
+    env = {**os.environ, "HOME": str(home), "NPT_REPO_URL": str(repo), **(extra_env or {})}
+    return subprocess.run(
+        ["bash", str(REINSTALL), *args], env=env, input=stdin, capture_output=True, text=True
+    )
+
+
+def installed(home: Path) -> Path:
+    return home / ".local" / "bin" / "npt-copier"
+
+
+def valid_tag(script_path: Path, tag: str) -> bool:
+    result = subprocess.run(
+        ["bash", "-c", 'source "$1" && valid_tag "$2"', "bash", str(script_path), tag]
+    )
+    return result.returncode == 0
+
+
+VALID_TAGS = ["v0.3.0", "v1.0.0", "v10.20.30", "v0.0.0"]
+INVALID_TAGS = ["0.3.0", "v0.3", "v1.2.3.4", "v0.3.0-rc.1", "v0.3.0+build", "V0.3.0", "main", "v01.2.3",
+                "v1..2", "v1.2.3 ", " v1.2.3", "", "v1.2.3; touch pwned", "v1.2.3\n"]
+
+
+@pytest.mark.parametrize("tag", VALID_TAGS)
+def test_i1_a_semver_tag_is_accepted(tag):
+    assert valid_tag(REINSTALL, tag)
+
+
+@pytest.mark.parametrize("tag", INVALID_TAGS)
+def test_i1_any_other_form_is_refused(tag):
+    assert not valid_tag(REINSTALL, tag)
+
+
+def test_i1_negative_control_a_loose_pattern_accepts_a_bad_tag(tmp_path):
+    loose = tmp_path / "loose.sh"
+    loose.write_text(REINSTALL.read_text().replace(
+        "TAG_PATTERN='^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$'", "TAG_PATTERN='^v[0-9.]+$'"))
+    assert valid_tag(loose, "v1..2")
+
+
+@pytest.mark.parametrize("args", [["0.3.0"], ["v0.3"], ["v0.3.0-rc.1"], ["v1.2.3; touch pwned"], ["v0.2.0", "v0.1.0"], []])
+def test_i2_a_bad_argument_skips_the_reinstall(tmp_path, args):
+    repo, home = reinstall_repo(tmp_path), tmp_path / "home"
+    home.mkdir()
+    result = run_reinstall(args, home, repo)
+    assert result.returncode == 2
+    assert not (home / ".local").exists()
+    assert not (tmp_path / "pwned").exists() and not Path("pwned").exists()
+    if args:
+        assert "Skipped: nothing was installed" in result.stderr
+
+
+def test_i2_help_exits_0_and_names_the_format(tmp_path):
+    result = run_reinstall(["--help"], tmp_path, tmp_path)
+    assert result.returncode == 0 and "v<major>.<minor>.<patch>" in result.stdout
+
+
+def test_i3_the_script_of_the_tag_is_installed_and_the_old_one_is_kept(tmp_path):
+    repo, home = reinstall_repo(tmp_path), tmp_path / "home"
+    installed(home).parent.mkdir(parents=True)
+    installed(home).write_text("old script\n")
+    result = run_reinstall(["v0.2.0"], home, repo, stdin="y\n")
+    assert result.returncode == 0, result.stderr
+    assert installed(home).read_text() == SCRIPT_BODIES["v0.2.0"]
+    assert installed(home).read_text() != SCRIPT_BODIES["head"]
+    assert installed(home).stat().st_mode & 0o777 == 0o755
+    assert (installed(home).parent / "npt-copier.previous").read_text() == "old script\n"
+    assert not (installed(home).parent / "npt-copier.new").exists()
+    assert "+echo two" in result.stdout and "is not signed" in result.stderr
+
+
+def test_i3_a_first_install_makes_the_directory(tmp_path):
+    repo, home = reinstall_repo(tmp_path), tmp_path / "home"
+    result = run_reinstall(["v0.1.0"], home, repo, stdin="y\n")
+    assert result.returncode == 0, result.stderr
+    assert installed(home).read_text() == SCRIPT_BODIES["v0.1.0"]
+    assert installed(home).stat().st_mode & 0o777 == 0o755
+    assert not (installed(home).parent / "npt-copier.previous").exists()
+
+
+@pytest.mark.parametrize("stdin", ["n\n", "\n", "yes please\n", ""])
+def test_i4_anything_but_y_installs_nothing(tmp_path, stdin):
+    repo, home = reinstall_repo(tmp_path), tmp_path / "home"
+    installed(home).parent.mkdir(parents=True)
+    installed(home).write_text("old script\n")
+    result = run_reinstall(["v0.2.0"], home, repo, stdin=stdin)
+    assert result.returncode == 1 and "Nothing was installed" in result.stderr
+    assert installed(home).read_text() == "old script\n"
+    assert sorted(p.name for p in installed(home).parent.iterdir()) == ["npt-copier"]
+
+
+def test_i5_a_tag_that_does_not_exist_installs_nothing(tmp_path):
+    repo, home = reinstall_repo(tmp_path), tmp_path / "home"
+    result = run_reinstall(["v9.9.9"], home, repo, stdin="y\n")
+    assert result.returncode == 1 and "is not in" in result.stderr
+    assert not (home / ".local").exists()
+
+
+def test_i6_an_installed_script_that_is_already_the_tag_is_left_alone(tmp_path):
+    repo, home = reinstall_repo(tmp_path), tmp_path / "home"
+    installed(home).parent.mkdir(parents=True)
+    installed(home).write_text(SCRIPT_BODIES["v0.2.0"])
+    result = run_reinstall(["v0.2.0"], home, repo, stdin="")
+    assert result.returncode == 0 and "already the script of v0.2.0" in result.stdout
+    assert not (installed(home).parent / "npt-copier.previous").exists()
+
+
+needs_gpg = pytest.mark.skipif(shutil.which("gpg") is None, reason="gpg is not on PATH")
+
+
+def throwaway_key(gnupg: Path) -> str:
+    gnupg.mkdir(mode=0o700)
+    env = {**os.environ, "GNUPGHOME": str(gnupg)}
+    subprocess.run(
+        ["gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "", "--quick-gen-key",
+         "Test Signer <t@example.invalid>", "rsa2048", "sign", "never"],
+        env=env, check=True, capture_output=True,
+    )
+    listing = subprocess.run(["gpg", "--list-secret-keys", "--with-colons"], env=env, capture_output=True, text=True)
+    return next(line.split(":")[4] for line in listing.stdout.splitlines() if line.startswith("sec"))
+
+
+@needs_gpg
+def test_i7_a_signed_tag_is_verified_and_an_unknown_key_is_a_warning(tmp_path):
+    gnupg = tmp_path / "gnupg"
+    key = throwaway_key(gnupg)
+    env_signer = {**os.environ, "GNUPGHOME": str(gnupg)}
+    try:
+        old_env = os.environ.copy()
+        os.environ["GNUPGHOME"] = str(gnupg)
+        repo = reinstall_repo(tmp_path, sign_with=key)
+        good = run_reinstall(["v0.2.0"], tmp_path / "home_good", repo, stdin="n\n", extra_env={"GNUPGHOME": str(gnupg)})
+        assert "signature: good" in good.stdout, good.stdout + good.stderr
+        empty = tmp_path / "empty_gnupg"
+        empty.mkdir(mode=0o700)
+        unknown = run_reinstall(["v0.2.0"], tmp_path / "home_unknown", repo, stdin="n\n", extra_env={"GNUPGHOME": str(empty)})
+        assert "not in your keyring" in unknown.stderr and "signature: good" not in unknown.stdout
+        unsigned = run_reinstall(["v0.1.0"], tmp_path / "home_unsigned", repo, stdin="n\n", extra_env={"GNUPGHOME": str(gnupg)})
+        assert "is not signed" in unsigned.stderr
+    finally:
+        os.environ.clear()
+        os.environ.update(old_env)
+        subprocess.run(["gpgconf", "--kill", "gpg-agent"], env=env_signer, capture_output=True)
+
+
+@needs_gpg
+def test_i7_a_tag_with_a_bad_signature_installs_nothing(tmp_path):
+    gnupg = tmp_path / "gnupg"
+    key = throwaway_key(gnupg)
+    env = {**os.environ, "GNUPGHOME": str(gnupg)}
+    try:
+        old_env = os.environ.copy()
+        os.environ["GNUPGHOME"] = str(gnupg)
+        repo = reinstall_repo(tmp_path, sign_with=key)
+        home = tmp_path / "home"
+        # Change the message of the signed tag object, and keep its signature block.
+        body = git(repo, "cat-file", "tag", "v0.2.0").stdout
+        forged = body.replace("\nv0.2.0\n-----BEGIN", "\nv0.2.0 (forged)\n-----BEGIN", 1)
+        assert forged != body
+        forged_id = subprocess.run(
+            ["git", "hash-object", "-t", "tag", "-w", "--stdin"], cwd=repo, input=forged, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        git(repo, "update-ref", "refs/tags/v0.2.0", forged_id)
+        result = run_reinstall(["v0.2.0"], home, repo, stdin="y\n", extra_env={"GNUPGHOME": str(gnupg)})
+        assert result.returncode == 1 and "signature of v0.2.0 is bad" in result.stderr, result.stdout + result.stderr
+        assert not (home / ".local").exists()
+    finally:
+        os.environ.clear()
+        os.environ.update(old_env)
+        subprocess.run(["gpgconf", "--kill", "gpg-agent"], env=env, capture_output=True)
+
+
+def test_i8_the_script_is_plain_bash_and_runnable():
+    text = REINSTALL.read_text()
+    assert_no_dangerous_calls(text)
+    assert os.access(REINSTALL, os.X_OK)
+    assert text.startswith("#!/usr/bin/env bash\n")
+
+
+def test_i8_negative_control_a_planted_eval_is_caught():
+    with pytest.raises(AssertionError):
+        assert_no_dangerous_calls(REINSTALL.read_text() + '\neval "$1"\n')
+
+
+@pytest.mark.skipif(shutil.which("uvx") is None, reason="uvx is not on PATH")
+def test_i8_shellcheck_passes():
+    result = run(["uvx", "--from", "shellcheck-py==0.10.0.1", "shellcheck", REINSTALL], check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_i8_readme_gives_the_command_and_the_permissions():
+    readme = (REPO / "README.md").read_text()
+    assert "bash scripts/reinstall-npt-copier.sh v" in readme
+    assert "chmod 755 scripts/reinstall-npt-copier.sh" in readme
+    assert "not meant to be put on your `PATH`" in readme

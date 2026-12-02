@@ -29,6 +29,57 @@ chmod +x ~/.local/bin/npt-copier
 - The script needs `bash`, `git` and [`uv`](https://docs.astral.sh/uv/) (which provides `uvx`).
   It checks for them at the start.
 - It is tested on Linux. macOS is untested. On Windows, use WSL.
+- To update it later, use `scripts/reinstall-npt-copier.sh` (next section).
+
+## Reinstall the script from a tag
+
+`scripts/reinstall-npt-copier.sh` replaces your installed `npt-copier` with the script of a release.
+Use it to update, after the first install above. It is a helper that you run from a checkout of this
+repo. It is not meant to be put on your `PATH`, and it does not install itself.
+
+Run it with `bash`, and give it a semver tag, `v` followed by three numbers:
+
+```bash
+cd /path/to/your/npt/checkout
+bash scripts/reinstall-npt-copier.sh v0.3.0
+```
+
+`bash` needs no execute permission on the file. To run the file by its path, set the permission
+once:
+
+```bash
+chmod 755 scripts/reinstall-npt-copier.sh    # you: read, write, run. Others: read, run
+ls -l scripts/reinstall-npt-copier.sh        # expect -rwxr-xr-x
+./scripts/reinstall-npt-copier.sh v0.3.0
+```
+
+Git keeps the execute bit, so a clone has it. A zip download or a plain copy does not.
+
+What it does, in order. It stops at the first step that fails, and it changes nothing until the last
+step.
+
+1. **It checks the argument.** Only `v<major>.<minor>.<patch>` passes (`v0.3.0`, `v10.2.1`).
+   Anything else is skipped: `0.3.0`, `v0.3`, `v1.0.0-rc.1`, `main`, a second argument, no
+   argument. It prints "Skipped: nothing was installed" and exits 2.
+2. **It finds the commit of the tag** with `git ls-remote`, and prints it. Then it makes a shallow
+   clone of the tag and checks that the clone is at that commit.
+3. **It checks the signature** with `git verify-tag`. A good signature prints `signature: good`. A
+   bad signature stops the run. An unsigned tag, or a key that is not in your keyring, prints a
+   warning and goes on, so read the diff.
+4. **It checks the file.** `scripts/new-project.sh` of the tag must start with
+   `#!/usr/bin/env bash` and pass `bash -n`.
+5. **It shows you the change.** It prints a diff against the installed script, or the whole script
+   if none is installed. On a terminal it pages with `$PAGER` (default `less`). If the installed
+   script is already the same, it says so and stops.
+6. **It asks** `[y/N]`. Only `y` goes on. Anything else, or no input, installs nothing and exits 1.
+7. **It installs.** It keeps the old script as `~/.local/bin/npt-copier.previous`, writes the new
+   one as `~/.local/bin/npt-copier` with mode 755, and prints the commit. It makes `~/.local/bin` if
+   it is missing, and tells you if that directory is not on your `PATH`.
+
+To go back: `mv ~/.local/bin/npt-copier.previous ~/.local/bin/npt-copier`.
+
+It needs `bash` and `git`, and a network for the tag. Set `NPT_REPO_URL` to read the tag from a fork
+or a local clone, as with `npt-copier`.
 
 ## Use the script
 
@@ -168,6 +219,10 @@ and leaves `CLAUDE.md` naming files that no longer exist. It exits 0. Do not ren
   used. Pass that SHA next time to repeat the result.
 - Every answer that reaches a file has a `validator:` regex, and no question asks for a secret.
 - Pin by commit SHA, not by tag. A tag can move.
+- `scripts/reinstall-npt-copier.sh` reads a tag, so it turns the tag into a commit first, prints
+  it, and checks that its clone is at that commit. It has no `eval`, no `curl` and no `sh -c`. Its
+  only network use is `git ls-remote` and `git clone`. It checks the tag signature, shows a diff,
+  and asks before it writes. It never runs the script it installs.
 - The next steps are printed, not run.
 
 ## Develop
