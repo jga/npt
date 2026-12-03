@@ -177,20 +177,57 @@ Copier will not fill it in.
 
 ## Update a project
 
-```bash
-cd my-project
-uvx --from copier==9.19.1 copier update --vcs-ref <commit-sha>
-```
+Run an update when the template changed a file that you want in your project, for example new
+text in `.claude/conventions.md`. A project never changes on its own. Nothing runs until you run
+`copier update`.
+
+### Steps
+
+1. **Read what changed.** Open `CHANGELOG.md` in this repo. A MAJOR entry says what the update
+   breaks, and what to do first. Do that first. The rename below is one such step.
+2. **Commit your work.** `copier update` needs a git repository and a clean working tree. It
+   refuses to run on uncommitted changes.
+3. **Preview (optional).** Add `--pretend` to run the update without writing any file:
+
+   ```bash
+   cd my-project
+   uvx --from copier==9.19.1 copier update --pretend --vcs-ref <commit-sha>
+   ```
+
+4. **Run the update.** Use the same command without `--pretend`:
+
+   ```bash
+   uvx --from copier==9.19.1 copier update --vcs-ref <commit-sha>
+   ```
+
+   Copier asks the questions again, with your old answers as the defaults. Press Enter to keep each
+   one. It updates `.copier-answers.yml` to the new template commit.
+5. **Check for conflicts.** `copier update` exits 0 even when it leaves conflicts.
+
+   ```bash
+   git status
+   git diff
+   grep -rn '<<<<<<<' .
+   ```
+
+   Fix each conflict by hand, then delete the marker lines.
+6. **Commit the result.** To undo an update before you commit, run `git stash -u`. The tree was
+   clean at step 2, so the stash holds only the update, and `git stash pop` brings it back.
+
+### What an update changes
 
 `copier update` reads `.copier-answers.yml`, and does a three-way merge between the old template,
-the new template and your files. It needs a clean git working tree, and a git repository. Only
-template-owned files change: `.claude/conventions.md`, `.claude/bqrs.md` and
-`.claude/bqrs_plan_numbering.md`. Everything else is yours after the first copy, including
-`.claude/docs/bqrs_plan_settings.md`. After an update, search the project for `<<<<<<<`. A
-template-owned file that you edited can come out of the merge with conflict markers, and
-`copier update` still exits 0. In `copier update`, changing `use_bqrs_plans` from `false` to `true`
-adds the three BQRS plan files, and changing it from `true` to `false` deletes them, including your
-settings file and its edits. Neither edits `CLAUDE.md` or `README.md`.
+the new template and your files.
+
+- **Template-owned files change:** `.claude/conventions.md`, `.claude/bqrs.md` and
+  `.claude/bqrs_plan_numbering.md`. A file that you edited can come out of the merge with conflict
+  markers.
+- **Your files stay:** everything else is yours after the first copy, including `CLAUDE.md`,
+  `README.md`, `.gitignore`, `.claude/architecture_map.md`, `.claude/docs/` and
+  `journal/CHANGELOG.md`. The template lists these in `_skip_if_exists`.
+- **A changed answer changes the file set.** In `copier update`, changing `use_bqrs_plans` from
+  `false` to `true` adds the three BQRS plan files. Changing it from `true` to `false` deletes
+  them, including your settings file and its edits. Neither edits `CLAUDE.md` or `README.md`.
 
 ### Moving a project to the renamed BQRS plan files
 
