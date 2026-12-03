@@ -15,8 +15,9 @@ Usage: bash scripts/reinstall-npt-copier.sh <tag>
   <tag>  A semver tag of the npt repo: v<major>.<minor>.<patch>, for example v0.3.0.
          Any other form is skipped: nothing is installed, and the exit code is 2.
 
-Installs scripts/new-project.sh of that tag as ~/.local/bin/npt-copier. It shows the
-changes and asks before it writes. The old script is kept as npt-copier.previous.
+Installs scripts/new-project.sh of that tag as ~/.local/bin/npt-copier. If the tag
+signature is good, it shows a one-line summary of the change. Otherwise it shows the full
+change. Then it asks before it writes. The old script is kept as npt-copier.previous.
 
 Environment:
   NPT_REPO_URL  Repository to read the tag from. Default: https://github.com/jga/npt.git
@@ -67,24 +68,10 @@ signature_state() {
   esac
 }
 
-# Page long text on a terminal, and say how to leave the pager. Stream it when the output is a
-# file or a pipe. $PAGER may hold arguments (less -R), so it is split into words.
-PAGER_HINT="Press q to continue. Ctrl-C stops the run and installs nothing."
-# In a less prompt, "." ends a condition, so the prompt uses a comma.
-LESS_HINT="Press q to continue, Ctrl-C stops the run and installs nothing"
-view() {
-  local -a pager
-  if [[ -t 1 ]]; then
-    printf '%s\n' "$PAGER_HINT" >&2
-    if [[ -n ${PAGER:-} ]]; then
-      read -r -a pager <<<"$PAGER"
-      "${pager[@]}"
-    else
-      less -P"$LESS_HINT"
-    fi
-  else
-    cat
-  fi
+# Print "N lines added, M removed" for the change from file $1 to file $2.
+change_summary() {
+  { diff -u "$1" "$2" || true; } | tail -n +3 |
+    awk '/^\+/ { added++ } /^-/ { removed++ } END { printf "%d lines added, %d removed", added, removed }'
 }
 
 confirm() {
@@ -124,7 +111,9 @@ main() {
   [[ $(git -C "$TMP_DIR/src" rev-parse HEAD) == "$sha" ]] ||
     fail 1 "the clone is not at commit $sha. The tag moved while it was read. Nothing was installed."
 
-  case $(signature_state "$TMP_DIR/src" "$tag") in
+  local signature
+  signature=$(signature_state "$TMP_DIR/src" "$tag")
+  case $signature in
     good) printf 'signature: good\n' ;;
     bad) fail 1 "the signature of $tag is bad. Nothing was installed." ;;
     unknown-key) printf 'warning: the key that signed %s is not in your keyring, so it is not verified\n' "$tag" >&2 ;;
@@ -141,11 +130,18 @@ main() {
       printf 'npt-copier at %s is already the script of %s. Nothing to do.\n' "$dest" "$tag"
       return 0
     fi
-    printf 'changes from the installed script to the script of %s:\n' "$tag"
-    { diff -u "$dest" "$new" || true; } | view
+    if [[ $signature == good ]]; then
+      printf 'the script of %s changes the installed one by: %s\n' "$tag" "$(change_summary "$dest" "$new")"
+    else
+      printf 'changes from the installed script to the script of %s (not verified, so read them):\n' "$tag"
+      { diff -u "$dest" "$new" || true; }
+    fi
+  elif [[ $signature == good ]]; then
+    printf 'no npt-copier is installed at %s yet. The script of %s has %s lines.\n' \
+      "$dest" "$tag" "$(wc -l <"$new" | tr -d ' ')"
   else
-    printf 'no npt-copier is installed at %s. The script of %s:\n' "$dest" "$tag"
-    view <"$new"
+    printf 'no npt-copier is installed at %s yet. The script of %s (not verified, so read it):\n' "$dest" "$tag"
+    cat "$new"
   fi
 
   confirm "Install the script of $tag (commit ${sha:0:7}) as $dest?" || fail 1 "not confirmed. Nothing was installed."

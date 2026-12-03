@@ -65,16 +65,15 @@ step.
    clone of the tag and checks that the clone is at that commit.
 3. **It checks the signature** with `git verify-tag`. A good signature prints `signature: good`. A
    bad signature stops the run. An unsigned tag, or a key that is not in your keyring, prints a
-   warning and goes on, so read the diff.
+   warning and goes on. Step 5 then shows you the whole change.
 4. **It checks the file.** `scripts/new-project.sh` of the tag must start with
    `#!/usr/bin/env bash` and pass `bash -n`.
-5. **It shows you the change.** It prints a diff against the installed script, or the whole script
-   if none is installed. On a terminal it opens the text in a pager: `$PAGER` (which may have
-   arguments, such as `less -R`), or `less` if `PAGER` is not set. Press `q` to leave the pager and
-   go on to the prompt. `(END)` only means that you are at the last line. Ctrl-C stops the whole run
-   and installs nothing. The pager shows a reminder, and the same line is printed above it, so it
-   stays in your scrollback. If the installed script is already the same, the script says so and
-   stops.
+5. **It shows you the change.** If the signature is good, you get one line, such as "changes the
+   installed one by: 52 lines added, 3 removed" (or the line count of a first install). The
+   signature is the check, so there is nothing to read. If the tag is unsigned or its key is not in
+   your keyring, nothing verifies it, so the script prints the whole diff against the installed
+   script, or the whole script on a first install, in your terminal. Read it before you answer. If
+   the installed script is already the same, the script says so and stops.
 6. **It asks** `[y/N]`. Only `y` goes on. Anything else, or no input, installs nothing and exits 1.
 7. **It installs.** It keeps the old script as `~/.local/bin/npt-copier.previous`, writes the new
    one as `~/.local/bin/npt-copier` with mode 755, and prints the commit. It makes `~/.local/bin` if
@@ -225,8 +224,8 @@ and leaves `CLAUDE.md` naming files that no longer exist. It exits 0. Do not ren
 - Pin by commit SHA, not by tag. A tag can move.
 - `scripts/reinstall-npt-copier.sh` reads a tag, so it turns the tag into a commit first, prints
   it, and checks that its clone is at that commit. It has no `eval`, no `curl` and no `sh -c`. Its
-  only network use is `git ls-remote` and `git clone`. It checks the tag signature, shows a diff,
-  and asks before it writes. It never runs the script it installs.
+  only network use is `git ls-remote` and `git clone`. It checks the tag signature, shows the full
+  diff when the tag is not verified, and asks before it writes. It never runs the script it installs.
 - The next steps are printed, not run.
 
 ## Develop

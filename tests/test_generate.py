@@ -8,7 +8,6 @@ Run: uv run --with copier==9.19.1 --with pytest pytest -q tests
 """
 import hashlib
 import os
-import pty
 import re
 import shutil
 import subprocess
@@ -1878,40 +1877,38 @@ def test_i8_readme_gives_the_command_and_the_permissions():
     assert "not meant to be put on your `PATH`" in readme
 
 
-def view_output(script_path: Path, pager: str, on_a_terminal: bool):
-    """Run the script's view() on a line of text, with or without a terminal. Return (code, output)."""
-    command = ["bash", "-c", 'source "$1" && printf "hello\\n" | view', "bash", str(script_path)]
-    env = {**os.environ, "PAGER": pager}
-    if not on_a_terminal:
-        result = subprocess.run(command, env=env, capture_output=True, text=True)
-        return result.returncode, result.stdout + result.stderr
-    master, slave = pty.openpty()
-    process = subprocess.Popen(command, stdout=slave, stderr=slave, env=env)
-    os.close(slave)
-    output = b""
+@needs_gpg
+def test_i9_a_good_signature_gets_a_one_line_summary_and_no_diff(tmp_path):
+    gnupg = tmp_path / "gnupg"
+    key = throwaway_key(gnupg)
+    env = {**os.environ, "GNUPGHOME": str(gnupg)}
     try:
-        while chunk := os.read(master, 1024):
-            output += chunk
-    except OSError:
-        pass
-    os.close(master)
-    return process.wait(), output.decode()
+        old_env = os.environ.copy()
+        os.environ["GNUPGHOME"] = str(gnupg)
+        repo, home = reinstall_repo(tmp_path, sign_with=key), tmp_path / "home"
+        installed(home).parent.mkdir(parents=True)
+        installed(home).write_text("old script\n")
+        result = run_reinstall(["v0.2.0"], home, repo, stdin="n\n", extra_env={"GNUPGHOME": str(gnupg)})
+        assert "signature: good" in result.stdout, result.stdout + result.stderr
+        assert "changes the installed one by: 2 lines added, 1 removed" in result.stdout
+        assert "@@" not in result.stdout and "+echo two" not in result.stdout
+    finally:
+        os.environ.clear()
+        os.environ.update(old_env)
+        subprocess.run(["gpgconf", "--kill", "gpg-agent"], env=env, capture_output=True)
 
 
-def test_i9_on_a_terminal_the_pager_is_announced_and_may_have_arguments():
-    code, output = view_output(REINSTALL, "cat -n", on_a_terminal=True)
-    assert code == 0, output
-    assert "Press q to continue. Ctrl-C stops the run and installs nothing." in output
-    assert "1\thello" in output
+def test_i9_an_unverified_tag_gets_the_full_change(tmp_path):
+    repo, home = reinstall_repo(tmp_path), tmp_path / "home"
+    installed(home).parent.mkdir(parents=True)
+    installed(home).write_text("old script\n")
+    changed = run_reinstall(["v0.2.0"], home, repo, stdin="n\n")
+    assert "not verified, so read them" in changed.stdout
+    assert "@@" in changed.stdout and "+echo two" in changed.stdout
+    first = run_reinstall(["v0.1.0"], tmp_path / "home2", repo, stdin="n\n")
+    assert "not verified, so read it" in first.stdout and SCRIPT_BODIES["v0.1.0"] in first.stdout
 
 
-def test_i9_off_a_terminal_the_text_is_streamed_with_no_hint():
-    code, output = view_output(REINSTALL, "cat -n", on_a_terminal=False)
-    assert (code, output) == (0, "hello\n")
-
-
-def test_i9_negative_control_without_the_hint_line_the_check_fails(tmp_path):
-    plain = tmp_path / "plain.sh"
-    plain.write_text(REINSTALL.read_text().replace("    printf '%s\\n' \"$PAGER_HINT\" >&2\n", ""))
-    _, output = view_output(plain, "cat -n", on_a_terminal=True)
-    assert "Press q to continue" not in output
+def test_i9_nothing_waits_for_a_key_and_no_pager_runs(tmp_path):
+    text = REINSTALL.read_text()
+    assert "less" not in text.replace("unless", "") and "PAGER" not in text
