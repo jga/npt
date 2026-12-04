@@ -22,3 +22,7 @@ tmp/
 .vscode/
 *.swp
 .DS_Store
+
+# Private notes (see .claude/security_privacy.md)
+journal/private/*
+!journal/private/.gitkeep
