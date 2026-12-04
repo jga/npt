@@ -16,7 +16,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-      - name: Generation, script and BQRS plan file tests (T1 to T10, N1 to N11, P1 to P3, U1 to U4, G1, L1 to L3, O1 to O4, D1 to D4, C1 and C2, M1 to M3, R1 to R4, I1 to I9)
+      - name: Generation, script and BQRS plan file tests (T1 to T10, N1 to N11, P1 to P3, U1 to U4, G1, L1 to L3, O1 to O4, D1 to D4, C1 and C2, M1 to M3, R1 to R4, I1 to I9, E1 to E7)
         run: uv run --with copier==9.19.1 --with pytest pytest -q tests
       - name: Secret scan
         run: git ls-files -z | xargs -0 uvx --from detect-secrets==1.5.0 detect-secrets-hook  # pragma: allowlist secret

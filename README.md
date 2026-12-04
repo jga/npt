@@ -131,14 +131,16 @@ your file when it has no terminal.
    will add `README.md` beside it.
 7. Run `uvx --from copier==9.19.1 copier copy` with the SHA. The script pins the Copier version
    that the tests run against.
-8. Make sure `.gitignore` has the lines `.env`, `.env.*` and `.claude/settings.local.json`. Lines
-   are only appended, never removed, and each one added is printed. A new project already has them
-   from the template.
+8. Make sure `.gitignore` has the lines `.env`, `.env.*`, `.claude/settings.local.json`,
+   `journal/private/*` and `!journal/private/.gitkeep`. Lines are only appended, never removed, and
+   each one added is printed. A new project already has them from the template.
 9. Read the `language` answer from `.copier-answers.yml`.
-10. Run `uv init --no-workspace .` unless `pyproject.toml` exists or the answer has no `python` in
-    it. `--no-workspace` stops `uv` from adding the project to a parent directory's workspace. If
-    the script skips `uv init` for the answer, it runs `git init` unless the directory is already
-    inside a git work tree.
+10. Run `uv init --no-workspace --author-from none .` unless `pyproject.toml` exists or the answer
+    has no `python` in it. `--no-workspace` stops `uv` from adding the project to a parent
+    directory's workspace. `--author-from none` keeps the name and email of your git config out of
+    `pyproject.toml`. It needs uv 0.4.20 or newer. An older uv stops with exit code 2 after Copier
+    has run. If the script skips `uv init` for the answer, it runs `git init` unless the directory
+    is already inside a git work tree.
 11. Print the directory and the template commit. Record the commit in your notes.
 
 If Copier fails and the script created the directory, the script removes it with `rmdir`, which
@@ -169,7 +171,7 @@ keeps the template files.
 ```bash
 mkdir my-project && cd my-project
 uvx --from copier==9.19.1 copier copy https://github.com/jga/npt.git . --vcs-ref <commit-sha>
-uv init --no-workspace .          # or: npm create ...
+uv init --no-workspace --author-from none .   # or: npm create ...
 ```
 
 Run Copier first. For an existing directory, also delete any empty `README.md` first, because
@@ -219,8 +221,8 @@ text in `.claude/conventions.md`. A project never changes on its own. Nothing ru
 `copier update` reads `.copier-answers.yml`, and does a three-way merge between the old template,
 the new template and your files.
 
-- **Template-owned files change:** `.claude/conventions.md`, `.claude/bqrs.md` and
-  `.claude/bqrs_plan_numbering.md`. A file that you edited can come out of the merge with conflict
+- **Template-owned files change:** `.claude/conventions.md`, `.claude/security_privacy.md`,
+  `.claude/bqrs.md` and `.claude/bqrs_plan_numbering.md`. A file that you edited can come out of the merge with conflict
   markers.
 - **Your files stay:** everything else is yours after the first copy, including `CLAUDE.md`,
   `README.md`, `.gitignore`, `.claude/architecture_map.md`, `.claude/docs/` and
@@ -245,6 +247,26 @@ Without this step, `copier update` deletes your settings file, writes a new one 
 and leaves `CLAUDE.md` naming files that no longer exist. It exits 0. Do not rename
 `plan_numbering.md` yourself: Copier deletes the old file and adds the new one.
 
+### Security and privacy rules in an older project
+
+`copier update` adds `.claude/security_privacy.md` and imports it from `.claude/conventions.md`,
+so the rules load. `.gitignore` is yours, so add these lines by hand:
+
+```
+# Private notes (see .claude/security_privacy.md)
+journal/private/*
+!journal/private/.gitkeep
+```
+
+For an Ansible project, also add `inventory/hosts.yml` and `/reports/` if they hold real hosts.
+Then `git check-ignore -v journal/private/x` prints the rule. Until the lines are there, the rules
+tell Claude to stop before it writes a private value. If the project already keeps private notes
+in another ignored directory, move them into `journal/private/` with `mv`.
+
+A Python project made by `npt-copier` before this change has your name and email in the
+`authors` line of `pyproject.toml`. Delete the line if the repository will be public. The git
+history still holds it: rewrite it before the first push, or accept it.
+
 ## Threat model
 
 - The template (`template/`) has no `_tasks`, no `_migrations` and no Jinja extensions, so it
@@ -254,6 +276,8 @@ and leaves `CLAUDE.md` naming files that no longer exist. It exits 0. Do not ren
 - The script is code that you run. Download it by commit SHA and read it first. It has no `eval`,
   no `curl` and no `sh -c`. It checks every argument before it uses it. Its only network use is
   `git ls-remote` and `uvx` with a pinned Copier version.
+- The script runs `uv init` with `--author-from none`, so no name or email from your git config
+  reaches a generated project.
 - The default (no SHA) takes whatever is on `main` at that moment. The template text is
   instructions to Claude, so review a commit before you rely on it. The script prints the SHA it
   used. Pass that SHA next time to repeat the result.

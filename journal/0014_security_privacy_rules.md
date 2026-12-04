@@ -1,8 +1,8 @@
 ---
-status: planning
+status: done
 status_changed: 2026-12-04
 type: plan
-next: Owner reviews B1 to B5 and Q1 to Q6. Then implement from Design in one commit, run V1 to V10, and tag a MINOR release (Q6).
+next: Approved by the owner 2026-12-04 (B1 to B5, Q1 to Q6, all as recommended) and implemented in the working tree, not committed. Owner commits, then tags a MINOR release (Q6), reinstalls npt-copier from the tag, and runs V10.
 ---
 
 # Add security and privacy rules to the template, and keep the git author out of `pyproject.toml`
@@ -607,7 +607,7 @@ again with it (35 tests), and `shellcheck` passed. V10 has not been run.
 
 ## Blockers
 
-### B1 — `copier update` adds the rule file but never its import in `CLAUDE.md` [open]
+### B1 — `copier update` adds the rule file but never its import in `CLAUDE.md` [resolved]
 
 `CLAUDE.md` is in `_skip_if_exists` in `copier.yml`. An update never changes it. With the import in
 `CLAUDE.md.jinja`, as handoff P1 proposes, an older project gets `.claude/security_privacy.md` and
@@ -615,13 +615,13 @@ no `@` line that loads it. Claude never reads the rules. Nothing shows this: the
 and the update exits 0. The handoff's Q4 expects `copier update` to bring the rules to existing
 projects. It brings only the file. The E6 negative control shows it.
 
-**Recommendation.** Import the file from `.claude/conventions.md`, which is template-owned, and not
+**Decision (owner, 2026-12-04).** Import the file from `.claude/conventions.md`, which is template-owned, and not
 from `CLAUDE.md`. `copier update` then delivers both the file and the import. Name the file in the
 orientation list of `CLAUDE.md.jinja` as "imported by `.claude/conventions.md`", for new projects.
 Test E6 holds this: an older project updated to the new template loads the file, and its
 `CLAUDE.md` is unchanged.
 
-### B2 — An import in `conventions.md` is relative to `conventions.md` [open]
+### B2 — An import in `conventions.md` is relative to `conventions.md` [resolved]
 
 Claude Code resolves an `@` path relative to the file that holds it. In `.claude/conventions.md`,
 `@.claude/security_privacy.md` points to `.claude/.claude/security_privacy.md`. That file does not
@@ -629,13 +629,13 @@ exist. Claude Code loads nothing and says nothing (observed with Claude Code 2.1
 Motivation). The same line works in `CLAUDE.md`, so moving the handoff's line into the new file
 gives exactly this failure.
 
-**Recommendation.** Write the import in `.claude/conventions.md` as `@security_privacy.md`. Say in
+**Decision (owner, 2026-12-04).** Write the import in `.claude/conventions.md` as `@security_privacy.md`. Say in
 that section that an import path is relative to the file that holds it. Test E1 follows every `@`
 line from `CLAUDE.md`, resolves each one relative to its file, and fails if the rule file is not
 reached or a target does not exist. Its negative control writes `@.claude/security_privacy.md` and
 fails.
 
-### B3 — The handoff's check skips a staged file before the first commit [open]
+### B3 — The handoff's check skips a staged file before the first commit [resolved]
 
 The draft lists files with `git diff --name-only HEAD; git ls-files --others --exclude-standard`. In
 a repository with no commit, the first command fails, and the second does not list a staged file.
@@ -644,14 +644,14 @@ is in this state until its first commit, which is when most of its docs are writ
 gives grep a deleted file, and from a subdirectory its two commands print paths relative to
 different directories.
 
-**Recommendation.** Use the command in Change 1. It moves to the top of the work tree first, and
+**Decision (owner, 2026-12-04).** Use the command in Change 1. It moves to the top of the work tree first, and
 fails outside a git repository. It falls back to `git ls-files` when there is no `HEAD`, drops
 deleted files with `--diff-filter=d`, and gives the names to one `grep` with NUL separators, so a
 name with a space works. Test E7 runs the command from the generated file, from a subdirectory of
 a repository with no commit: it reports the staged file and not the ignored private note. Its
 negative control puts back the draft file list and misses the staged file.
 
-### B4 — An older project, or an adopted directory, does not ignore `journal/private/` [open]
+### B4 — An older project, or an adopted directory, does not ignore `journal/private/` [resolved]
 
 The rules send private values to `journal/private/`. Two kinds of project have no ignore line for
 it. A project made before this change keeps its `.gitignore`, because the file is in
@@ -659,20 +659,20 @@ it. A project made before this change keeps its `.gitignore`, because the file i
 `.env.*` and `.claude/settings.local.json` from `ensure_gitignore_lines`. In both, Claude follows
 the rules and writes a private note into a tracked directory. `git add -A` then stages it.
 
-**Recommendation.** Three changes. (1) The rule file tells Claude to run `git check-ignore -q
+**Decision (owner, 2026-12-04).** Three changes. (1) The rule file tells Claude to run `git check-ignore -q
 <file>` before it writes a private value, and to stop and tell the owner when the exit code is not
 0. (2) `ensure_gitignore_lines` also appends `journal/private/*` and `!journal/private/.gitkeep`.
 (3) The README tells the owner of an older project to add the two lines by hand. Test E5 holds (2):
 an adopted directory with its own `.gitignore` ignores `journal/private/hosts.md` after the script.
 Its negative control removes the two lines, and the note is not ignored.
 
-### B5 — The tests cannot see an email in `pyproject.toml` [open]
+### B5 — The tests cannot see an email in `pyproject.toml` [resolved]
 
 `tests/conftest.py` sets `GIT_CONFIG_GLOBAL` to `/dev/null` for every test (plan 0006). With no git
 identity, `uv init` writes no `authors` line, with or without `--author-from none`. A test that
 checks `pyproject.toml` for an `@` therefore passes on the old script too. It agrees with the bug.
 
-**Recommendation.** Test E4 gives the script a git config with a test name and the address
+**Decision (owner, 2026-12-04).** Test E4 gives the script a git config with a test name and the address
 `person@example.invalid`, through a new `extra_env` argument of `script()`. It asserts that
 `pyproject.toml` has no `@` and no `authors`. Its negative control runs the old command,
 `uv init --no-workspace .`, with the same config, and the check fails.
@@ -686,7 +686,7 @@ sends secrets (passwords, tokens, keys) to the environment or `.env`, and identi
 private directory. A directory named `secret` reads as the place for a password. `private` names
 what goes there: private notes and private identifiers. Either name gives a working system.
 
-**Recommendation.** `journal/private/`. The project that uses `journal/secret/` moves its files with
+**Decision (owner, 2026-12-04).** `journal/private/`. The project that uses `journal/secret/` moves its files with
 `mv`. They are ignored, so git has nothing to record.
 
 ### Q2 — A separate file, or a section in `conventions.md`
@@ -696,7 +696,7 @@ nested import (B2). But `conventions.md` says "keep this file small", and the ru
 it, from 50 to about 105 lines. A separate file has its own line in the orientation list, and a
 project can read or change it alone.
 
-**Recommendation.** A separate file, `.claude/security_privacy.md`, imported at the end of
+**Decision (owner, 2026-12-04).** A separate file, `.claude/security_privacy.md`, imported at the end of
 `.claude/conventions.md` as `@security_privacy.md` (B1, B2). It is 54 lines.
 
 ### Q3 — Which Ansible paths to ignore by default
@@ -706,7 +706,7 @@ such as `hosts`, `inventory.ini` and `inventory/production/hosts.yml`, and one d
 them all. `reports/` without a leading slash also matches a directory at any depth, for example
 `roles/web/files/reports/` in a role.
 
-**Recommendation.** Ignore `inventory/hosts.yml` and `/reports/`, anchored to the root, with a
+**Decision (owner, 2026-12-04).** Ignore `inventory/hosts.yml` and `/reports/`, anchored to the root, with a
 comment that says to commit `inventory/hosts.yml.example`. For other layouts, the rule in B4
 applies: Claude runs `git check-ignore` on the file before it writes an IP. L2 adds
 `inventory/hosts.yml` and `reports/run.json` as ignored, and `inventory/hosts.yml.example` and
@@ -718,7 +718,7 @@ file.
 The handoff recommends not now. The template ships no hook today: the README threat model says so,
 and T1 fails if `.claude/settings.json` or `.claude/hooks` exists.
 
-**Recommendation.** Not now. Ship the rule file and the check in it. Add a hook only if a leak
+**Decision (owner, 2026-12-04).** Not now. Ship the rule file and the check in it. Add a hook only if a leak
 passes the rule. A hook would also change the threat model, so it needs its own BQRS plan.
 
 ### Q5 — A check for the uv version
@@ -727,7 +727,7 @@ passes the rule. A hook would also change the threat model, so it needs its own 
 '--author-from' found", after Copier has run. The project then has the template files and no
 `pyproject.toml`.
 
-**Recommendation.** No version check in the script. The failure is loud, and the message names the
+**Decision (owner, 2026-12-04).** No version check in the script. The failure is loud, and the message names the
 flag. The README says that the script needs uv 0.4.20 or newer.
 
 ### Q6 — The release
@@ -736,67 +736,67 @@ No file is renamed or removed. An update adds one file, one `.gitkeep` and one s
 `conventions.md`. A project that edited the end of `conventions.md` can get conflict markers there,
 as in plan 0010.
 
-**Recommendation.** A MINOR release, the next after `v0.3.1`. The CHANGELOG line says what an update
+**Decision (owner, 2026-12-04).** A MINOR release, the next after `v0.3.1`. The CHANGELOG line says what an update
 adds, that `.gitignore` needs two lines by hand, and to search for `<<<<<<<`. After the tag,
 reinstall `npt-copier` with `bash scripts/reinstall-npt-copier.sh <tag>`, so that new Python
 projects get `--author-from none`.
 
 ## Recommendations
 
-#### B1 — `copier update` adds the rule file but never its import in `CLAUDE.md` [open]
+#### B1 — `copier update` adds the rule file but never its import in `CLAUDE.md` [resolved]
 
-**Recommendation.** Import the file from `.claude/conventions.md`, which is template-owned, and not
+**Decision (owner, 2026-12-04).** Import the file from `.claude/conventions.md`, which is template-owned, and not
 from `CLAUDE.md`. `copier update` then delivers both the file and the import. Name the file in the
 orientation list of `CLAUDE.md.jinja` as "imported by `.claude/conventions.md`", for new projects.
 Test E6 holds this: an older project updated to the new template loads the file, and its
 `CLAUDE.md` is unchanged.
 
-#### B2 — An import in `conventions.md` is relative to `conventions.md` [open]
+#### B2 — An import in `conventions.md` is relative to `conventions.md` [resolved]
 
-**Recommendation.** Write the import in `.claude/conventions.md` as `@security_privacy.md`. Say in
+**Decision (owner, 2026-12-04).** Write the import in `.claude/conventions.md` as `@security_privacy.md`. Say in
 that section that an import path is relative to the file that holds it. Test E1 follows every `@`
 line from `CLAUDE.md`, resolves each one relative to its file, and fails if the rule file is not
 reached or a target does not exist. Its negative control writes `@.claude/security_privacy.md` and
 fails.
 
-#### B4 — An older project, or an adopted directory, does not ignore `journal/private/` [open]
+#### B4 — An older project, or an adopted directory, does not ignore `journal/private/` [resolved]
 
-**Recommendation.** Three changes. (1) The rule file tells Claude to run `git check-ignore -q
+**Decision (owner, 2026-12-04).** Three changes. (1) The rule file tells Claude to run `git check-ignore -q
 <file>` before it writes a private value, and to stop and tell the owner when the exit code is not
 0. (2) `ensure_gitignore_lines` also appends `journal/private/*` and `!journal/private/.gitkeep`.
 (3) The README tells the owner of an older project to add the two lines by hand. Test E5 holds (2):
 an adopted directory with its own `.gitignore` ignores `journal/private/hosts.md` after the script.
 Its negative control removes the two lines, and the note is not ignored.
 
-#### B3 — The handoff's check skips a staged file before the first commit [open]
+#### B3 — The handoff's check skips a staged file before the first commit [resolved]
 
-**Recommendation.** Use the command in Change 1. It moves to the top of the work tree first, and
+**Decision (owner, 2026-12-04).** Use the command in Change 1. It moves to the top of the work tree first, and
 fails outside a git repository. It falls back to `git ls-files` when there is no `HEAD`, drops
 deleted files with `--diff-filter=d`, and gives the names to one `grep` with NUL separators, so a
 name with a space works. Test E7 runs the command from the generated file, from a subdirectory of
 a repository with no commit: it reports the staged file and not the ignored private note. Its
 negative control puts back the draft file list and misses the staged file.
 
-#### B5 — The tests cannot see an email in `pyproject.toml` [open]
+#### B5 — The tests cannot see an email in `pyproject.toml` [resolved]
 
-**Recommendation.** Test E4 gives the script a git config with a test name and the address
+**Decision (owner, 2026-12-04).** Test E4 gives the script a git config with a test name and the address
 `person@example.invalid`, through a new `extra_env` argument of `script()`. It asserts that
 `pyproject.toml` has no `@` and no `authors`. Its negative control runs the old command,
 `uv init --no-workspace .`, with the same config, and the check fails.
 
 #### Q2 — A separate file, or a section in `conventions.md`
 
-**Recommendation.** A separate file, `.claude/security_privacy.md`, imported at the end of
+**Decision (owner, 2026-12-04).** A separate file, `.claude/security_privacy.md`, imported at the end of
 `.claude/conventions.md` as `@security_privacy.md` (B1, B2). It is 54 lines.
 
 #### Q1 — The name of the private directory
 
-**Recommendation.** `journal/private/`. The project that uses `journal/secret/` moves its files with
+**Decision (owner, 2026-12-04).** `journal/private/`. The project that uses `journal/secret/` moves its files with
 `mv`. They are ignored, so git has nothing to record.
 
 #### Q3 — Which Ansible paths to ignore by default
 
-**Recommendation.** Ignore `inventory/hosts.yml` and `/reports/`, anchored to the root, with a
+**Decision (owner, 2026-12-04).** Ignore `inventory/hosts.yml` and `/reports/`, anchored to the root, with a
 comment that says to commit `inventory/hosts.yml.example`. For other layouts, the rule in B4
 applies: Claude runs `git check-ignore` on the file before it writes an IP. L2 adds
 `inventory/hosts.yml` and `reports/run.json` as ignored, and `inventory/hosts.yml.example` and
@@ -805,19 +805,19 @@ file.
 
 #### Q6 — The release
 
-**Recommendation.** A MINOR release, the next after `v0.3.1`. The CHANGELOG line says what an update
+**Decision (owner, 2026-12-04).** A MINOR release, the next after `v0.3.1`. The CHANGELOG line says what an update
 adds, that `.gitignore` needs two lines by hand, and to search for `<<<<<<<`. After the tag,
 reinstall `npt-copier` with `bash scripts/reinstall-npt-copier.sh <tag>`, so that new Python
 projects get `--author-from none`.
 
 #### Q5 — A check for the uv version
 
-**Recommendation.** No version check in the script. The failure is loud, and the message names the
+**Decision (owner, 2026-12-04).** No version check in the script. The failure is loud, and the message names the
 flag. The README says that the script needs uv 0.4.20 or newer.
 
 #### Q4 — A hook or a CI job that runs the check in generated projects
 
-**Recommendation.** Not now. Ship the rule file and the check in it. Add a hook only if a leak
+**Decision (owner, 2026-12-04).** Not now. Ship the rule file and the check in it. Add a hook only if a leak
 passes the rule. A hook would also change the threat model, so it needs its own BQRS plan.
 
 ## Sequencing
@@ -830,3 +830,16 @@ passes the rule. A hook would also change the threat model, so it needs its own 
 4. Tag the MINOR release (Q6). Then reinstall `npt-copier` from that tag, then run V10.
 5. After the tag, each existing project runs `copier update` and adds the `.gitignore` lines by hand
    (README). The order of these two steps does not matter.
+
+## Implementation notes (2026-12-04)
+
+- The owner approved every recommendation on 2026-12-04. Changes 1 to 9 are in the working tree,
+  copied from the prototype for Changes 1 to 7, and written by hand for Changes 8 and 9.
+- V1 to V9: on a git-free copy of the working tree, the full suite passed, 197 of 197. This run
+  includes R3 with the new CHANGELOG line, and N11 and I8 with the new README text. `shellcheck`
+  0.10.0.1 and `detect-secrets` 1.5.0 passed on the changed and new files.
+- The check from Change 1, run over the diff of this change, finds only the test fixtures: the RFC
+  5737 addresses and `person@example.invalid`.
+- npt's own `.gitignore` does not ignore `template/journal/private/.gitkeep`, so the file is
+  committed with the template.
+- V10 is not run. It needs the tag.

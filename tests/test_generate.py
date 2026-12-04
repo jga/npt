@@ -33,6 +33,7 @@ REQUIRED = [
     ".gitignore",
     ".copier-answers.yml",
     ".claude/conventions.md",
+    ".claude/security_privacy.md",
     ".claude/bqrs.md",
     ".claude/architecture_map.md",
     ".claude/docs/environment.md",
@@ -41,6 +42,7 @@ REQUIRED = [
     ".claude/bqrs_plan_numbering.md",
     "journal/CHANGELOG.md",
     "journal/misc/.gitkeep",
+    "journal/private/.gitkeep",
 ]
 FORBIDDEN = [".claude/hooks", ".claude/settings.json"]
 
@@ -406,7 +408,7 @@ needs_uv = pytest.mark.skipif(
     shutil.which("uv") is None or shutil.which("uvx") is None, reason="uv is not on PATH"
 )
 PASS_THROUGH = ["--", "--defaults", "--data", "one_line_description=A demo"]
-SECRET_LINES = [".env", ".env.*", ".claude/settings.local.json"]
+SECRET_LINES = [".env", ".env.*", ".claude/settings.local.json", "journal/private/*", "!journal/private/.gitkeep"]
 
 
 def npt_repo(tmp_path: Path, branch="main", commits=2):
@@ -424,8 +426,8 @@ def npt_repo(tmp_path: Path, branch="main", commits=2):
     return repo, shas
 
 
-def script(args, cwd: Path, repo: Path, check=False):
-    env = {**os.environ, "NPT_REPO_URL": str(repo)}
+def script(args, cwd: Path, repo: Path, check=False, extra_env=None):
+    env = {**os.environ, "NPT_REPO_URL": str(repo), **(extra_env or {})}
     result = subprocess.run(
         ["bash", str(SCRIPT), *args], cwd=cwd, env=env, capture_output=True, text=True
     )
@@ -1050,8 +1052,10 @@ LANGUAGE_COMMANDS = {
     "bash": ["bash -n <file>", "shellcheck <file>"],
     "ansible": ["ansible-playbook --syntax-check <playbook>", "ansible-lint"],
 }
-ANSIBLE_IGNORED = ["site.retry", ".vault_pass.txt", "collections/ansible_collections/a/b/x.yml", ".ansible/x"]
-ANSIBLE_TRACKED = ["collections/requirements.yml", "group_vars/all/vault.yml", "site.yml"]
+ANSIBLE_IGNORED = ["site.retry", ".vault_pass.txt", "collections/ansible_collections/a/b/x.yml", ".ansible/x",
+                   "inventory/hosts.yml", "reports/run.json"]
+ANSIBLE_TRACKED = ["collections/requirements.yml", "group_vars/all/vault.yml", "site.yml",
+                   "inventory/hosts.yml.example", "roles/web/files/reports/x.txt"]
 
 
 @pytest.mark.parametrize("language", sorted(LANGUAGE_COMMANDS))
@@ -1513,6 +1517,7 @@ VOCABULARY_FILES = [
     "CLAUDE.md",
     "README.md",
     ".claude/conventions.md",
+    ".claude/security_privacy.md",
     ".claude/docs/known_gaps.md",
     ".claude/bqrs.md",
     ".claude/bqrs_plan_numbering.md",
@@ -1912,3 +1917,203 @@ def test_i9_an_unverified_tag_gets_the_full_change(tmp_path):
 def test_i9_nothing_waits_for_a_key_and_no_pager_runs(tmp_path):
     text = REINSTALL.read_text()
     assert "less" not in text.replace("unless", "") and "PAGER" not in text
+
+
+# --- plan 0014: security and privacy rules, tests E1 to E7 ---------------------------------------
+
+RULES_PATH = ".claude/security_privacy.md"
+PRIVATE_NOTE = "journal/private/hosts.md"
+PRIVATE_KEEP = "journal/private/.gitkeep"
+
+
+def loaded_files(project: Path) -> list:
+    """The files Claude Code loads from CLAUDE.md: each @ line, relative to the file that holds it."""
+    project = project.resolve()
+    seen, todo = [], [project / "CLAUDE.md"]
+    while todo:
+        path = todo.pop(0)
+        seen.append(str(path.relative_to(project)))
+        if not path.is_file():
+            continue
+        for target in re.findall(r"^@(\S+)", path.read_text(), re.MULTILINE):
+            child = (path.parent / target).resolve()
+            if child.is_relative_to(project) and str(child.relative_to(project)) not in seen:
+                todo.append(child)
+    return seen
+
+
+def assert_rules_loaded(project: Path):
+    files = loaded_files(project)
+    assert RULES_PATH in files, files
+    missing = [f for f in files if not (project / f).is_file()]
+    assert not missing, f"an import does not resolve: {missing}"
+
+
+def test_e1_the_rules_load_from_conventions(tmp_path):
+    project = generate(REPO, tmp_path / "p")
+    assert_rules_loaded(project)
+    assert "security_privacy" not in "".join(re.findall(r"^@.*", (project / "CLAUDE.md").read_text(), re.M))
+
+
+def test_e1_negative_control_a_root_relative_import_in_conventions_is_caught(tmp_path):
+    tpl = scratch_template(tmp_path)
+    conv = tpl / "template/.claude/conventions.md"
+    conv.write_text(conv.read_text().replace("@security_privacy.md", "@.claude/security_privacy.md"))
+    with pytest.raises(AssertionError):
+        assert_rules_loaded(generate(tpl, tmp_path / "p"))
+
+
+def assert_private_dir_ignored(project: Path):
+    if not (project / ".git").exists():
+        git(project, "init", "-q", "-b", "main")
+    (project / PRIVATE_NOTE).write_text("x")
+    assert (project / PRIVATE_KEEP).is_file()
+    assert run(["git", "check-ignore", "-q", PRIVATE_NOTE], cwd=project, check=False).returncode == 0
+    assert run(["git", "check-ignore", "-q", PRIVATE_KEEP], cwd=project, check=False).returncode == 1
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_e2_private_notes_are_ignored_and_the_directory_is_kept(tmp_path, language):
+    assert_private_dir_ignored(generate(REPO, tmp_path / "p", language=language))
+
+
+def test_e2_negative_control_a_plain_directory_rule_hides_the_gitkeep(tmp_path):
+    project = generate(REPO, tmp_path / "p")
+    ignore = project / ".gitignore"
+    ignore.write_text(ignore.read_text().replace("journal/private/*", "journal/private/"))
+    with pytest.raises(AssertionError):
+        assert_private_dir_ignored(project)
+
+
+def test_e3_negative_control_an_unanchored_reports_rule_hides_a_role_file(tmp_path):
+    project = generate(REPO, tmp_path / "p", language="ansible")
+    ignore = project / ".gitignore"
+    ignore.write_text(ignore.read_text().replace("/reports/", "reports/"))
+    with pytest.raises(AssertionError):
+        assert_ansible_ignore_rules(project)
+
+
+def git_identity(tmp_path: Path) -> dict:
+    config = tmp_path / "identity.gitconfig"
+    config.write_text("[user]\n\tname = Test Person\n\temail = person@example.invalid\n")
+    return {"GIT_CONFIG_GLOBAL": str(config)}
+
+
+def assert_no_author(project: Path):
+    text = (project / "pyproject.toml").read_text()
+    assert "@" not in text and "authors" not in text, text
+
+
+@needs_uv
+def test_e4_uv_init_writes_no_author_from_the_git_config(tmp_path):
+    repo, shas = npt_repo(tmp_path)
+    work = tmp_path / "work"
+    work.mkdir()
+    script(["proj", shas[1], *PASS_THROUGH], work, repo, check=True, extra_env=git_identity(tmp_path))
+    assert_no_author(work / "proj")
+
+
+@needs_uv
+def test_e4_negative_control_the_old_uv_init_writes_the_email(tmp_path):
+    project = tmp_path / "old"
+    project.mkdir()
+    env = {**os.environ, **git_identity(tmp_path)}
+    subprocess.run(["uv", "init", "-q", "--no-workspace", "."], cwd=project, env=env, check=True)
+    with pytest.raises(AssertionError):
+        assert_no_author(project)
+
+
+@needs_uv
+def test_e5_an_adopted_directory_ignores_private_notes(tmp_path):
+    repo, shas = npt_repo(tmp_path)
+    work = tmp_path / "work"
+    project = work / "bare"
+    project.mkdir(parents=True)
+    (project / ".gitignore").write_text("mine.log\n")
+    script(["bare", shas[1], *PASS_THROUGH], work, repo, check=True)
+    assert_private_dir_ignored(project)
+
+
+@needs_uv
+def test_e5_negative_control_without_the_script_lines_notes_are_tracked(tmp_path):
+    repo, shas = npt_repo(tmp_path)
+    work = tmp_path / "work"
+    project = work / "bare"
+    project.mkdir(parents=True)
+    (project / ".gitignore").write_text("mine.log\n")
+    script(["bare", shas[1], *PASS_THROUGH], work, repo, check=True)
+    ignore = project / ".gitignore"
+    ignore.write_text("".join(l for l in ignore.read_text().splitlines(True) if "journal/private" not in l))
+    with pytest.raises(AssertionError):
+        assert_private_dir_ignored(project)
+
+
+def template_before_the_rules(tmp_path: Path, import_in_claude_md=False) -> Path:
+    """A git template without the rules, tagged v0.1.0. v0.1.1 adds them, in conventions.md or in CLAUDE.md."""
+    tpl = scratch_template(tmp_path, "gittpl")
+    rules = tpl / "template" / RULES_PATH
+    conv = tpl / "template/.claude/conventions.md"
+    claude = tpl / "template/CLAUDE.md.jinja"
+    current = {p: p.read_text() for p in (rules, conv, claude)}
+    rules.unlink()
+    conv.write_text(current[conv].split("\n## Security and privacy")[0] + "\n")
+    git(tpl, "init", "-q", "-b", "main")
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-q", "-m", "v0.1.0")
+    git(tpl, "tag", "v0.1.0")
+    for path, text in current.items():
+        path.write_text(text)
+    if import_in_claude_md:
+        conv.write_text(current[conv].split("\n## Security and privacy")[0] + "\n")
+        claude.write_text(current[claude] + "@.claude/security_privacy.md\n")
+    git(tpl, "add", "-A")
+    git(tpl, "commit", "-q", "-m", "v0.1.1")
+    git(tpl, "tag", "v0.1.1")
+    return tpl
+
+
+def test_e6_an_older_project_loads_the_rules_after_update(tmp_path):
+    project = _generated_repo(template_before_the_rules(tmp_path), tmp_path / "proj")
+    claude_before = (project / "CLAUDE.md").read_bytes()
+    _update(project, "v0.1.1")
+    assert_rules_loaded(project)
+    assert (project / "CLAUDE.md").read_bytes() == claude_before
+
+
+def test_e6_negative_control_an_import_in_claude_md_never_reaches_an_older_project(tmp_path):
+    project = _generated_repo(template_before_the_rules(tmp_path, import_in_claude_md=True), tmp_path / "proj")
+    _update(project, "v0.1.1")
+    assert (project / RULES_PATH).is_file()
+    with pytest.raises(AssertionError):
+        assert_rules_loaded(project)
+
+
+DRAFT_FILES = "{ git diff --name-only HEAD; git ls-files --others --exclude-standard; }"
+
+
+def gate_command(project: Path) -> str:
+    return re.search(r"```bash\n(.*?)```", (project / RULES_PATH).read_text(), re.S).group(1)
+
+
+def run_gate(project: Path, command: str) -> str:
+    """A repo with no commit yet: one staged file and one private note hold an IP."""
+    git(project, "init", "-q", "-b", "main")
+    (project / "docs").mkdir()
+    (project / "docs/staged.md").write_text("server 203.0.113.7\n")
+    (project / PRIVATE_NOTE).write_text("server 198.51.100.9\n")
+    git(project, "add", "docs/staged.md")
+    return run(["bash", "-c", command], cwd=project / "docs", check=False).stdout
+
+
+def test_e7_the_gate_reads_staged_files_before_the_first_commit_and_skips_private_notes(tmp_path):
+    project = generate(REPO, tmp_path / "p")
+    out = run_gate(project, gate_command(project))
+    assert "docs/staged.md:1:server 203.0.113.7" in out
+    assert "198.51.100.9" not in out
+
+
+def test_e7_negative_control_the_draft_file_list_misses_the_staged_file(tmp_path):
+    project = generate(REPO, tmp_path / "p")
+    draft = re.sub(r"\{.*?\}", DRAFT_FILES, gate_command(project), count=1, flags=re.S)
+    assert DRAFT_FILES in draft
+    assert "203.0.113.7" not in run_gate(project, draft)

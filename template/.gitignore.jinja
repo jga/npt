@@ -2,6 +2,10 @@
 .env
 .env.*
 .claude/settings.local.json
+
+# Private notes (see .claude/security_privacy.md)
+journal/private/*
+!journal/private/.gitkeep
 {% if language in ['python', 'python+typescript'] %}
 # Python
 __pycache__/
@@ -27,4 +31,7 @@ coverage/
 *vault_password*
 collections/ansible_collections/
 .ansible/
+# the real inventory and run reports hold IPs; commit inventory/hosts.yml.example
+inventory/hosts.yml
+/reports/
 {% endif %}

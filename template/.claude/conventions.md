@@ -48,3 +48,10 @@ the wrong file.
   wrong later be quietly incorrect, or only a missed chance to know history? Only the first
   belongs here.
 - Target size for `CLAUDE.md`: under about 300 lines. If it grows past that, audit before adding.
+
+## Security and privacy (standing preference)
+
+The rules are in `.claude/security_privacy.md`. This file imports it, so it loads on every task. An
+import path is relative to the file that holds it.
+
+@security_privacy.md

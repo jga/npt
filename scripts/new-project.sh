@@ -73,16 +73,16 @@ warn_other_readmes() {
   done
 }
 
-# Append, never remove: make sure .gitignore keeps secrets and local settings out of git.
+# Append, never remove: make sure .gitignore keeps secrets, private notes and local settings out of git.
 ensure_gitignore_lines() {
   local line first=1
-  for line in '.env' '.env.*' '.claude/settings.local.json'; do
+  for line in '.env' '.env.*' '.claude/settings.local.json' 'journal/private/*' '!journal/private/.gitkeep'; do
     if ! grep -qxF -- "$line" .gitignore 2>/dev/null; then
       if [ "$first" -eq 1 ]; then
         if [ -s .gitignore ] && [ -n "$(tail -c1 .gitignore)" ]; then
           printf '\n' >>.gitignore
         fi
-        printf '# Secrets and local Claude Code settings (added by npt-copier)\n' >>.gitignore
+        printf '# Secrets, private notes and local Claude Code settings (added by npt-copier)\n' >>.gitignore
         first=0
       fi
       printf '%s\n' "$line" >>.gitignore
@@ -179,7 +179,8 @@ main() {
     printf 'pyproject.toml exists: skipped uv init\n'
   elif [[ -z $lang || $lang == *python* ]]; then
     [[ -n $lang ]] || printf 'no language answer: running uv init\n'
-    uv init --no-workspace .
+    # --author-from none: no name or email from the git config goes into pyproject.toml.
+    uv init --no-workspace --author-from none .
   else
     printf 'language is %s: skipped uv init\n' "$lang"
     # uv init also runs git init. Keep that for the other languages.

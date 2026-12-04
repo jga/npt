@@ -20,6 +20,8 @@ Everything else lives one link away, and is read when the task touches it.
   section, how to maintain this file and the architecture map.
 - **`.claude/architecture_map.md`** (always loaded, imported below) — where each capability lives
   in code. Read it before touching code.
+- **`.claude/security_privacy.md`** (always loaded, imported by `.claude/conventions.md`) — what
+  never goes in a tracked file, and the check to run before a task is finished.
 {% if use_bqrs_plans -%}
 - **`.claude/bqrs.md`** (not imported) — the BQRS plan shape and the BQRS plan-review rule. Read it
   when you write or review a BQRS plan. Skip it when plans come from another tool such as SpecKit.
@@ -33,7 +35,9 @@ Everything else lives one link away, and is read when the task touches it.
   area that might already have a known gap.
 - **`journal/CHANGELOG.md`** — one line per feature or design change, newest first, each linking
   to its plan or spec, or to a summary of how it came to be.
-- **`journal/misc/`** — free-form notes.
+- **`journal/misc/`** — free-form notes. Tracked: nothing private goes here.
+- **`journal/private/`** — private notes, ignored by git: hosts, key paths, anything that
+  `.claude/security_privacy.md` keeps out of tracked files.
 
 ## Commands
 
